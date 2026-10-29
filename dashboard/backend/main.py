@@ -261,6 +261,22 @@ def training_status() -> dict[str, Any]:
         return _training_session.status if _training_session is not None else {"running": False}
 
 
+class DemandRequest(BaseModel):
+    fraction: float = Field(ge=0.0, le=2.0, allow_inf_nan=False)
+
+
+@app.post("/api/training/demand")
+def set_training_demand(request: DemandRequest) -> dict[str, str | float]:
+    with _training_lock:
+        if _training_session is None:
+            raise HTTPException(status_code=404, detail="No training session exists")
+        try:
+            _training_session.set_demand(request.fraction)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"status": "ok", "fraction": request.fraction}
+
+
 @app.post("/api/training/stop")
 def stop_training() -> dict[str, str]:
     with _training_lock:

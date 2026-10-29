@@ -304,8 +304,21 @@ function App() {
   const [profile,setProfile] = useState('off_peak'), [timesteps,setTimesteps] = useState(20000), [resume,setResume] = useState(true);
   const [running,setRunning] = useState(false), [busy,setBusy] = useState(false), [checking,setChecking] = useState(true), [connection,setConnection] = useState('Idle');
   const [liveFrame,setLiveFrame] = useState(null), [liveStats,setLiveStats] = useState({}), [revision,setRevision] = useState(0);
+  const [demand,setDemand] = useState(.2), [demandManual,setDemandManual] = useState(false);
   const history = useRef(freshHistory()), socket = useRef(null), lastTick = useRef(null), syncRef = useRef(null), actionGeneration = useRef(0);
-  const networkCache = useRef(new Map());
+  const networkCache = useRef(new Map()), demandTimer = useRef(null);
+  // The WS message handler below is set up once per mode-entry (its effect depends only
+  // on [mode]), so it closes over whatever `demandManual` was at that time -- a ref gives
+  // it the current value instead of a stale one.
+  const demandManualRef = useRef(false);
+  function dragDemand(value) {
+    setDemand(value);setDemandManual(true);demandManualRef.current = true;
+    clearTimeout(demandTimer.current);
+    demandTimer.current = setTimeout(() => {
+      request('/api/training/demand',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fraction:value})})
+        .catch(e => setLiveMessage(`Failed to set demand: ${e.message}`));
+    },150);
+  }
   async function getNetwork(scenario) {
     if(!networkCache.current.has(scenario)) {
       const promise = request(`/api/scenarios/${encodeURIComponent(scenario)}/network`);
@@ -375,6 +388,7 @@ function App() {
           if(msg.type === 'frame') {
             if(msg.timesteps <= (history.current.steps.at(-1) ?? -1)) history.current = freshHistory();
             appendHistory(history.current,msg);setRevision(v => v+1);setLiveStats(msg);setLiveFrame(msg);setRunning(true);
+            if(!demandManualRef.current) setDemand(msg.demand_fraction);
           } else if(msg.type === 'done' || msg.type === 'error') {
             setRunning(false);setConnection(msg.type === 'done'?'Finished':'Error');
             setLiveMessage(msg.type === 'done'?`Training finished. Model saved to ${msg.model_path}`:`Training error: ${msg.message}`);
@@ -391,7 +405,7 @@ function App() {
         const status = await request('/api/training/status');
         if(cancelled) return;
         setRunning(Boolean(status.running));
-        if(status.running) {setLiveStats(status);connect();}
+        if(status.running) {setLiveStats(status);if(!demandManualRef.current) setDemand(status.demand_fraction);connect();}
         else if(!socket.current) setConnection('Idle');
       } catch(e) {if(!cancelled) {setLiveMessage(`Status check failed: ${e.message}`);setConnection('Unavailable');}}
       finally {syncing = false;if(!cancelled) setChecking(false);}
@@ -417,6 +431,7 @@ function App() {
       await request('/api/training/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scenario:'midtown_east',profile,total_timesteps:count,resume})});
       if(generation !== actionGeneration.current) return;
       history.current = freshHistory();setRevision(v => v+1);setLiveFrame(null);setLiveStats({});setRunning(true);setTrailEpoch(v => v+1);
+      demandManualRef.current = false;setDemandManual(false);setDemand(.2);
       await syncRef.current?.();
     } catch(e) {if(generation === actionGeneration.current) {setLiveMessage(e.message);await syncRef.current?.();}}
     finally {setBusy(false);}
@@ -461,7 +476,8 @@ function App() {
             <label className="field"><span>Timesteps to train</span><input type="number" min="1" step="1" value={timesteps} disabled={locked} onChange={e => setTimesteps(e.target.value)}/></label>
             <label className="check"><input type="checkbox" checked={resume} disabled={locked} onChange={e => setResume(e.target.checked)}/>Continue from last model</label>
             <div className="actions"><button className="primary" disabled={locked} onClick={start}>{busy?'Working…':'Start training'}</button><button className="danger" disabled={!running || busy || checking} onClick={stop}>Stop</button></div>
-            <p className="explanation">Watch the policy learn as traffic demand increases. Returning here reconnects to an active session.</p>
+            <p className="explanation">{demandManual ? 'Manual demand -- drag the slider to adjust traffic in real time.' : 'Demand ramps up automatically as training progresses, or drag the slider below to take manual control.'}</p>
+            <label className="field"><span>Demand level (live) · {Math.round(demand*100)}%{demandManual ? '' : ' · auto'}</span><input type="range" aria-label="Live demand level" min="0" max="2" step="0.01" value={demand} disabled={!running} onChange={e => dragDemand(Number(e.target.value))}/></label>
             <div className="session"><div><span>Lifetime timesteps</span><b>{fmt(stats.timesteps)}</b></div><div><span>This run</span><b>{Number.isFinite(stats.timesteps)?fmt(stats.timesteps-(stats.resumed_from_timesteps || 0)):'—'}</b></div><div><span>Completed episodes</span><b>{fmt(stats.episode_count)}</b></div></div>
           </> : <>
             <label className="field"><span>Recording</span><select value={path} disabled={!recordings.length} onChange={e => setPath(e.target.value)}>{!recordings.length && <option value="">No recordings</option>}{recordings.map(r => <option key={r.path} value={r.path}>{r.scenario_name} / {r.profile_name} / {r.controller_name} (seed {r.seed})</option>)}</select></label>

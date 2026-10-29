@@ -17,8 +17,7 @@ import pytest
 import uvicorn
 
 from dashboard.backend import main
-from dashboard.backend.training_stream import LiveTrainingSession, _latest_model_path, _select_stage
-from training.curriculum import CURRICULUM_DEMAND_FRACTIONS
+from dashboard.backend.training_stream import LiveTrainingSession, _latest_model_path
 
 
 class WebSocketClient(AbstractContextManager["WebSocketClient"]):
@@ -153,7 +152,7 @@ def frames_until_done(ws: WebSocketClient) -> tuple[list[dict[str, Any]], dict[s
         assert isinstance(message["episode_count"], int)
         assert message["vehicle_count"] == len(message["vehicles"])
         assert isinstance(message["waiting_time_per_vehicle"], float)
-        assert message["demand_fraction"] in CURRICULUM_DEMAND_FRACTIONS
+        assert 0.0 <= message["demand_fraction"] <= 2.0
         assert isinstance(message["resumed_from_timesteps"], int)
         assert message["timesteps"] > message["resumed_from_timesteps"]
         for vehicle in message["vehicles"]:
@@ -228,7 +227,7 @@ def test_training_error_is_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("startup failed")
 
-    monkeypatch.setattr(training_stream, "_CurriculumVecEnv", fail)
+    monkeypatch.setattr(training_stream, "LiveDemandVecEnv", fail)
     session = LiveTrainingSession(
         main.SCENARIOS_DIR / "midtown_east/scenario.yaml", "off_peak", 312,
     )
@@ -239,13 +238,15 @@ def test_training_error_is_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not session.status["running"]
 
 
-def test_select_stage_boundaries() -> None:
-    stages = [(0.2, "a"), (0.4, "b"), (0.6, "c"), (0.8, "d"), (1.0, "e")]
-    assert _select_stage(0.0, stages) == (0.2, "a")
-    assert _select_stage(0.19, stages) == (0.2, "a")
-    assert _select_stage(0.2, stages) == (0.4, "b")
-    assert _select_stage(0.99, stages) == (1.0, "e")
-    assert _select_stage(1.0, stages) == (1.0, "e")
+def test_demand_endpoint(server: Server) -> None:
+    assert server.request("POST", "demand", {"fraction": 0.7})[0] == 404
+    assert server.request("POST", "demand", {"fraction": 2.1})[0] == 422
+    server.start(1_000_000)
+    assert server.request("POST", "demand", {"fraction": 0.73}) == (200, {"status": "ok", "fraction": 0.73})
+    time.sleep(0.2)
+    assert server.request("GET", "status")[1]["demand_fraction"] == 0.73
+    server.request("POST", "stop")
+    assert server.request("POST", "demand", {"fraction": 0.7})[0] == 409
 
 
 def test_continual_learning_resumes_from_latest_model(server: Server) -> None:

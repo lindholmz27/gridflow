@@ -1,8 +1,8 @@
+import math
 import queue
 import threading
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
@@ -11,14 +11,8 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecMonitor
 
 from benchmark.recorder import _vehicle_state
-from scenarios.config import ScenarioConfig, load_scenario
-from training.curriculum import CURRICULUM_DEMAND_FRACTIONS, build_curriculum_stages
-from training.env import TrafficSignalVecEnv
-
-
-def _select_stage(progress_fraction: float, stages: list[tuple[float, str]]) -> tuple[float, str]:
-    index = min(len(stages) - 1, int(progress_fraction * len(stages)))
-    return stages[index]
+from scenarios.config import load_scenario
+from training.live_demand import DemandDial, LiveDemandVecEnv
 
 
 def _latest_model_path(models_dir: Path, profile_name: str) -> Path:
@@ -29,43 +23,15 @@ def _latest_model_path(models_dir: Path, profile_name: str) -> Path:
     return models_dir / f"live_latest_{profile_name}.zip"
 
 
-class _Progress:
-    def __init__(self) -> None:
-        self.fraction = 0.0
-
-
-class _CurriculumVecEnv(TrafficSignalVecEnv):
-    """Picks a (possibly new, higher-demand) stage at every reset(), including the one
-    SB3 issues automatically when an episode ends mid-training -- so a long enough run
-    visibly ramps up traffic as it goes, using training progress measured at that exact
-    moment (updated by _StreamCallback just before each step, so it's at most one
-    decision interval stale relative to the model's own timestep counter).
-    """
-
-    def __init__(
-        self, scenario: ScenarioConfig, stages: list[tuple[float, str]],
-        progress: _Progress, **kwargs: Any,
-    ) -> None:
-        self._stages = stages
-        self._progress = progress
-        self.demand_fraction, initial_profile = stages[0]
-        super().__init__(scenario, initial_profile, **kwargs)
-
-    def reset(self) -> np.ndarray:
-        self.demand_fraction, self.profile_name = _select_stage(self._progress.fraction, self._stages)
-        self.profile = self.scenario.demand_profiles[self.profile_name]
-        return super().reset()
-
-
 class _StreamCallback(BaseCallback):
     def __init__(
-        self, session: "LiveTrainingSession", env: _CurriculumVecEnv,
-        progress: _Progress, total_timesteps: int, start_timesteps: int,
+        self, session: "LiveTrainingSession", env: LiveDemandVecEnv,
+        dial: DemandDial, total_timesteps: int, start_timesteps: int,
     ) -> None:
         super().__init__()
         self.session = session
         self.env = env
-        self.progress = progress
+        self.dial = dial
         self.total_timesteps = total_timesteps
         self.start_timesteps = start_timesteps
         self.episode_count = 0
@@ -76,7 +42,9 @@ class _StreamCallback(BaseCallback):
         # ramp and progress bar are about THIS session's own budget -- subtract off
         # where this session started before dividing.
         session_timesteps = self.model.num_timesteps - self.start_timesteps
-        self.progress.fraction = min(1.0, session_timesteps / self.total_timesteps)
+        with self.dial.lock:
+            if not self.dial.manual:
+                self.dial.fraction = 0.2 + 0.8 * min(1.0, session_timesteps / self.total_timesteps)
         traci = self.env.traci
         vehicle_ids = traci.vehicle.getIDList()
         vehicles: list[list[str | float]] = []
@@ -134,13 +102,14 @@ class LiveTrainingSession:
         self.resume = resume
         self.models_dir = models_dir or Path(__file__).resolve().parents[2] / "training" / "models"
         self._lock = threading.RLock()
+        self._dial = DemandDial()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
         self._status: dict[str, Any] = {
             "running": False, "timesteps": 0, "episode_reward_mean": None, "episode_count": 0,
             "vehicle_count": 0, "waiting_time_per_vehicle": 0.0,
-            "demand_fraction": CURRICULUM_DEMAND_FRACTIONS[0], "resumed_from_timesteps": 0,
+            "demand_fraction": self._dial.fraction, "resumed_from_timesteps": 0,
         }
 
     def start(self) -> None:
@@ -154,6 +123,16 @@ class LiveTrainingSession:
             except Exception:
                 self._status["running"] = False
                 raise
+
+    def set_demand(self, fraction: float) -> None:
+        """Reject nonfinite fractions or values outside the inclusive range 0–2."""
+        if not math.isfinite(fraction) or not 0.0 <= fraction <= 2.0:
+            raise ValueError("fraction must be finite and between 0 and 2")
+        with self._lock, self._dial.lock:
+            if not self._status["running"]:
+                raise RuntimeError("Training session is not running")
+            self._dial.fraction = fraction
+            self._dial.manual = True
 
     def stop(self) -> None:
         self._stop.set()
@@ -173,7 +152,7 @@ class LiveTrainingSession:
     @property
     def status(self) -> dict[str, Any]:
         with self._lock:
-            return self._status.copy()
+            return {**self._status, "demand_fraction": self._dial.fraction}
 
     def _broadcast(self, message: dict[str, Any]) -> None:
         # One lock serializes joins and broadcasts; drop oldest on overflow, retaining terminal messages.
@@ -198,16 +177,12 @@ class LiveTrainingSession:
             self._broadcast(message)
 
     def _run(self) -> None:
-        env: _CurriculumVecEnv | None = None
-        curriculum_dir: TemporaryDirectory[str] | None = None
+        env: LiveDemandVecEnv | None = None
         terminal: dict[str, Any]
         try:
             scenario = load_scenario(self.scenario_path)
-            curriculum_dir = TemporaryDirectory(prefix="gridflow-curriculum-")
-            stages = build_curriculum_stages(scenario, self.profile_name, Path(curriculum_dir.name))
-            progress = _Progress()
-            env = _CurriculumVecEnv(
-                scenario, stages, progress, seed=self.seed,
+            env = LiveDemandVecEnv(
+                scenario, self.profile_name, self._dial, seed=self.seed,
                 decision_interval_s=self.decision_interval_s,
             )
             monitored = VecMonitor(env)
@@ -226,7 +201,7 @@ class LiveTrainingSession:
             start_timesteps = model.num_timesteps
             model.learn(
                 total_timesteps=self.total_timesteps, reset_num_timesteps=False,
-                callback=_StreamCallback(self, env, progress, self.total_timesteps, start_timesteps),
+                callback=_StreamCallback(self, env, self._dial, self.total_timesteps, start_timesteps),
             )
             self.models_dir.mkdir(parents=True, exist_ok=True)
             path = self.models_dir / f"live_{time.time_ns()}.zip"
@@ -241,8 +216,6 @@ class LiveTrainingSession:
                     env.close()
                 except Exception as exc:
                     terminal = {"type": "error", "message": str(exc)}
-            if curriculum_dir is not None:
-                curriculum_dir.cleanup()
             with self._lock:
                 self._status["running"] = False
                 self._broadcast(terminal)
