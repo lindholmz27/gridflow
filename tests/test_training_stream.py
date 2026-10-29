@@ -23,6 +23,7 @@ from dashboard.backend.training_stream import (
     CURRICULUM_DEMAND_FRACTIONS,
     LiveTrainingSession,
     _build_curriculum_stages,
+    _latest_model_path,
     _select_stage,
     _thin_route_file,
 )
@@ -90,10 +91,10 @@ class Server:
         except HTTPError as exc:
             return exc.code, json.load(exc)
 
-    def start(self, total_timesteps: int = 312) -> None:
+    def start(self, total_timesteps: int = 312, resume: bool = True) -> None:
         assert self.request("POST", "start", {
             "scenario": "midtown_east", "profile": "off_peak",
-            "total_timesteps": total_timesteps,
+            "total_timesteps": total_timesteps, "resume": resume,
         }) == (202, {"status": "started"})
         assert self.request("GET", "status")[1]["running"]
 
@@ -115,7 +116,12 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
     while not instance.started:
         assert thread.is_alive() and time.monotonic() < deadline, "Server failed to start"
         time.sleep(0.01)
-    existing_models = set((main.ROOT / "training/models").glob("live_*.zip"))
+    models_dir = main.ROOT / "training/models"
+    # Byte-snapshot rather than just diff -- live_latest_<profile>.zip is a stable
+    # filename that real usage overwrites in place, so a plain "delete anything new"
+    # diff would silently leave a test-trained checkpoint sitting in place of a real
+    # one if the file already existed before this test.
+    before = {path: path.read_bytes() for path in models_dir.glob("live_*.zip")}
     try:
         yield Server(port)
     finally:
@@ -124,8 +130,12 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
         instance.should_exit = True
         thread.join(timeout=10)
         listener.close()
-        for path in set((main.ROOT / "training/models").glob("live_*.zip")) - existing_models:
-            path.unlink()
+        for path in models_dir.glob("live_*.zip"):
+            if path in before:
+                if path.read_bytes() != before[path]:
+                    path.write_bytes(before[path])
+            else:
+                path.unlink()
         assert not thread.is_alive()
 
 
@@ -141,7 +151,7 @@ def frames_until_done(ws: WebSocketClient) -> tuple[list[dict[str, Any]], dict[s
         assert set(message) == {
             "type", "t", "vehicles", "signals", "timesteps", "step_reward_mean",
             "episode_reward_mean", "episode_count", "vehicle_count",
-            "waiting_time_per_vehicle", "demand_fraction",
+            "waiting_time_per_vehicle", "demand_fraction", "resumed_from_timesteps",
         }
         assert isinstance(message["vehicles"], list)
         assert isinstance(message["signals"], list) and message["signals"]
@@ -153,6 +163,8 @@ def frames_until_done(ws: WebSocketClient) -> tuple[list[dict[str, Any]], dict[s
         assert message["vehicle_count"] == len(message["vehicles"])
         assert isinstance(message["waiting_time_per_vehicle"], float)
         assert message["demand_fraction"] in CURRICULUM_DEMAND_FRACTIONS
+        assert isinstance(message["resumed_from_timesteps"], int)
+        assert message["timesteps"] > message["resumed_from_timesteps"]
         for vehicle in message["vehicles"]:
             assert len(vehicle) == 6 and vehicle[-1] in {"moving", "slowing", "stopped"}
         if frames:
@@ -275,3 +287,40 @@ def test_select_stage_boundaries() -> None:
     assert _select_stage(0.2, stages) == (0.4, "b")
     assert _select_stage(0.99, stages) == (1.0, "e")
     assert _select_stage(1.0, stages) == (1.0, "e")
+
+
+def test_continual_learning_resumes_from_latest_model(server: Server) -> None:
+    server.start(total_timesteps=312)
+    with server.websocket() as ws:
+        frames_one, _ = frames_until_done(ws)
+    assert frames_one[0]["resumed_from_timesteps"] == 0
+    first_run_final_timesteps = frames_one[-1]["timesteps"]
+
+    server.start(total_timesteps=312)
+    with server.websocket() as ws:
+        frames_two, _ = frames_until_done(ws)
+    assert frames_two[0]["resumed_from_timesteps"] == first_run_final_timesteps
+    assert frames_two[-1]["timesteps"] > first_run_final_timesteps
+
+
+def test_resume_false_ignores_existing_checkpoint(server: Server) -> None:
+    server.start(total_timesteps=312)
+    with server.websocket() as ws:
+        frames_until_done(ws)
+
+    server.start(total_timesteps=312, resume=False)
+    with server.websocket() as ws:
+        frames, _ = frames_until_done(ws)
+    assert frames[0]["resumed_from_timesteps"] == 0
+
+
+def test_corrupted_latest_checkpoint_falls_back_to_fresh(server: Server) -> None:
+    latest_path = _latest_model_path(main.ROOT / "training/models", "off_peak")
+    latest_path.parent.mkdir(parents=True, exist_ok=True)
+    latest_path.write_bytes(b"not a real checkpoint")
+
+    server.start(total_timesteps=312)
+    with server.websocket() as ws:
+        frames, done = frames_until_done(ws)
+    assert done["type"] == "done"
+    assert frames[0]["resumed_from_timesteps"] == 0

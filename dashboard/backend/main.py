@@ -233,6 +233,7 @@ class TrainingRequest(BaseModel):
     total_timesteps: int = Field(gt=0)
     decision_interval_s: float = Field(default=10.0, gt=0, allow_inf_nan=False)
     seed: int = 0
+    resume: bool = True
 
 
 @app.post("/api/training/start", status_code=202)
@@ -248,6 +249,7 @@ def start_training(request: TrainingRequest) -> dict[str, str]:
             raise HTTPException(status_code=422, detail="Unknown demand profile")
         _training_session = LiveTrainingSession(
             path, request.profile, request.total_timesteps, request.decision_interval_s, request.seed,
+            resume=request.resume,
         )
         _training_session.start()
     return {"status": "started"}

@@ -93,6 +93,9 @@
       </select>
       <label for="live-timesteps">Timesteps</label>
       <input type="number" id="live-timesteps" value="20000" min="100" step="1000" />
+      <label for="live-resume" style="display:flex;align-items:center;gap:4px">
+        <input type="checkbox" id="live-resume" checked /> Continue from last model
+      </label>
       <button id="live-start">Start Training</button>
       <button id="live-stop" disabled>Stop</button>
     </div>
@@ -163,6 +166,7 @@ const liveControls = document.getElementById("live-controls");
 const liveDot = document.getElementById("live-dot");
 const liveProfileSelect = document.getElementById("live-profile");
 const liveTimestepsInput = document.getElementById("live-timesteps");
+const liveResumeCheckbox = document.getElementById("live-resume");
 const liveStartBtn = document.getElementById("live-start");
 const liveStopBtn = document.getElementById("live-stop");
 const chartPanel = document.getElementById("chart-panel");
@@ -597,7 +601,9 @@ function handleLiveMessage(event) {
   if (msg.type === "frame") {
     renderStep(msg);
     metricModeLabel.textContent = "TRAINING";
-    metricController.textContent = `${msg.timesteps} steps`;
+    metricController.textContent = msg.resumed_from_timesteps > 0
+      ? `${msg.timesteps} lifetime (+${msg.timesteps - msg.resumed_from_timesteps} this run)`
+      : `${msg.timesteps} steps`;
     chartHistory.steps.push(msg.timesteps);
     chartHistory.stepReward.push(msg.step_reward_mean);
     if (msg.episode_reward_mean !== null && msg.episode_reward_mean !== undefined) {
@@ -626,6 +632,7 @@ function setLiveRunning(running) {
   liveStopBtn.disabled = !running;
   liveProfileSelect.disabled = running;
   liveTimestepsInput.disabled = running;
+  liveResumeCheckbox.disabled = running;
 }
 
 function openLiveSocket() {
@@ -647,6 +654,7 @@ async function startLiveTraining() {
         scenario: "midtown_east",
         profile: liveProfileSelect.value,
         total_timesteps: Number(liveTimestepsInput.value),
+        resume: liveResumeCheckbox.checked,
       }),
     });
     if (!response.ok) throw new Error(`start failed: ${response.status}`);

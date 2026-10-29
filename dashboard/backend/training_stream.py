@@ -68,6 +68,14 @@ def _select_stage(progress_fraction: float, stages: list[tuple[float, str]]) -> 
     return stages[index]
 
 
+def _latest_model_path(models_dir: Path, profile_name: str) -> Path:
+    """The one stable, overwritten-in-place checkpoint each profile's live sessions
+    continue from -- distinct from the timestamped history saved on every run's
+    completion, which is never overwritten.
+    """
+    return models_dir / f"live_latest_{profile_name}.zip"
+
+
 class _Progress:
     def __init__(self) -> None:
         self.fraction = 0.0
@@ -99,17 +107,23 @@ class _CurriculumVecEnv(TrafficSignalVecEnv):
 class _StreamCallback(BaseCallback):
     def __init__(
         self, session: "LiveTrainingSession", env: _CurriculumVecEnv,
-        progress: _Progress, total_timesteps: int,
+        progress: _Progress, total_timesteps: int, start_timesteps: int,
     ) -> None:
         super().__init__()
         self.session = session
         self.env = env
         self.progress = progress
         self.total_timesteps = total_timesteps
+        self.start_timesteps = start_timesteps
         self.episode_count = 0
 
     def _on_step(self) -> bool:
-        self.progress.fraction = min(1.0, self.model.num_timesteps / self.total_timesteps)
+        # num_timesteps is the model's lifetime count once a resumed checkpoint is
+        # loaded (reset_num_timesteps=False in _run() keeps it), but the curriculum
+        # ramp and progress bar are about THIS session's own budget -- subtract off
+        # where this session started before dividing.
+        session_timesteps = self.model.num_timesteps - self.start_timesteps
+        self.progress.fraction = min(1.0, session_timesteps / self.total_timesteps)
         traci = self.env.traci
         vehicle_ids = traci.vehicle.getIDList()
         vehicles: list[list[str | float]] = []
@@ -147,6 +161,7 @@ class _StreamCallback(BaseCallback):
             # reward above.
             "waiting_time_per_vehicle": waiting_total / vehicle_count if vehicle_count else 0.0,
             "demand_fraction": self.env.demand_fraction,
+            "resumed_from_timesteps": self.start_timesteps,
         }
         self.session._frame(message)
         return not self.session._stop.is_set()
@@ -155,13 +170,16 @@ class _StreamCallback(BaseCallback):
 class LiveTrainingSession:
     def __init__(
         self, scenario_path: Path, profile_name: str, total_timesteps: int,
-        decision_interval_s: float = 10.0, seed: int = 0,
+        decision_interval_s: float = 10.0, seed: int = 0, resume: bool = True,
+        models_dir: Path | None = None,
     ) -> None:
         self.scenario_path = scenario_path
         self.profile_name = profile_name
         self.total_timesteps = total_timesteps
         self.decision_interval_s = decision_interval_s
         self.seed = seed
+        self.resume = resume
+        self.models_dir = models_dir or Path(__file__).resolve().parents[2] / "training" / "models"
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -169,7 +187,7 @@ class LiveTrainingSession:
         self._status: dict[str, Any] = {
             "running": False, "timesteps": 0, "episode_reward_mean": None, "episode_count": 0,
             "vehicle_count": 0, "waiting_time_per_vehicle": 0.0,
-            "demand_fraction": CURRICULUM_DEMAND_FRACTIONS[0],
+            "demand_fraction": CURRICULUM_DEMAND_FRACTIONS[0], "resumed_from_timesteps": 0,
         }
 
     def start(self) -> None:
@@ -222,6 +240,7 @@ class LiveTrainingSession:
             self._status.update({key: message[key] for key in (
                 "timesteps", "episode_reward_mean", "episode_count",
                 "vehicle_count", "waiting_time_per_vehicle", "demand_fraction",
+                "resumed_from_timesteps",
             )})
             self._broadcast(message)
 
@@ -239,15 +258,27 @@ class LiveTrainingSession:
                 decision_interval_s=self.decision_interval_s,
             )
             monitored = VecMonitor(env)
-            model = PPO("MlpPolicy", monitored, n_steps=8, batch_size=26,
-                        seed=self.seed, device="cpu")
+            latest_path = _latest_model_path(self.models_dir, self.profile_name)
+            model = None
+            if self.resume and latest_path.is_file():
+                try:
+                    model = PPO.load(latest_path, env=monitored, device="cpu")
+                except Exception:
+                    # A stale or incompatible checkpoint (e.g. from a changed network)
+                    # shouldn't sink a live demo -- fall back to a fresh policy.
+                    model = None
+            if model is None:
+                model = PPO("MlpPolicy", monitored, n_steps=8, batch_size=26,
+                            seed=self.seed, device="cpu")
+            start_timesteps = model.num_timesteps
             model.learn(
-                total_timesteps=self.total_timesteps,
-                callback=_StreamCallback(self, env, progress, self.total_timesteps),
+                total_timesteps=self.total_timesteps, reset_num_timesteps=False,
+                callback=_StreamCallback(self, env, progress, self.total_timesteps, start_timesteps),
             )
-            path = Path(__file__).resolve().parents[2] / "training" / "models" / f"live_{time.time_ns()}.zip"
-            path.parent.mkdir(parents=True, exist_ok=True)
+            self.models_dir.mkdir(parents=True, exist_ok=True)
+            path = self.models_dir / f"live_{time.time_ns()}.zip"
             model.save(path)
+            model.save(latest_path)
             terminal = {"type": "done", "model_path": str(path)}
         except Exception as exc:
             terminal = {"type": "error", "message": str(exc)}
