@@ -50,14 +50,23 @@ def run_benchmark(
     vehicles: dict[str, _VehicleMetrics] = {}
     with TemporaryDirectory(prefix="gridflow-benchmark-") as temporary:
         config = write_sumocfg(scenario, profile_name, Path(temporary) / "run.sumocfg")
-        warmup = scenario.demand_profiles[profile_name].warmup_s
+        profile = scenario.demand_profiles[profile_name]
+        warmup = profile.warmup_s
+        # getMinExpectedNumber() > 0 alone has no ceiling: a handful of vehicles stuck in
+        # a teleport-retry loop (jams, yields) can keep it above zero far past the
+        # scenario's nominal end, as observed on the real Midtown East network (configured
+        # end 4500s, one run didn't drain until ~13150s). Cap at 2x the nominal end to allow
+        # genuine network drain-out while bounding worst-case runtime; a handful of extreme
+        # stragglers simply won't be counted as "arrived" if the cap is hit, which doesn't
+        # bias the metrics for vehicles that did complete, just caps the sample size.
+        max_time = warmup + 2 * profile.duration_s
         traci.start([str(sumo_binary), "-c", str(config), "--seed", str(seed)])
         try:
             edges = list(traci.edge.getIDList())
             if controller is not None:
                 controller.reset(list(traci.trafficlight.getIDList()))
             previous_time = float(traci.simulation.getTime())
-            while traci.simulation.getMinExpectedNumber() > 0:
+            while traci.simulation.getMinExpectedNumber() > 0 and previous_time < max_time:
                 traci.simulationStep()
                 sim_time = float(traci.simulation.getTime())
                 if controller is not None:

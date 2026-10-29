@@ -1,0 +1,1 @@
+Profile off_peak: means across 3 seeds for fixed_time; spread is population standard deviation. fixed_time recorded average travel time (s) 784 ± 34.5; average waiting time (s) 709 ± 34.7; average queue length (vehicles per edge) 0.0957 ± 0.00392; throughput (vehicles) 203 ± 0; average stops per vehicle 9.35 ± 0.429.

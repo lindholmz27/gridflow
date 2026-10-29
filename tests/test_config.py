@@ -130,3 +130,30 @@ def test_cli(scenario_path: Path, tmp_path: Path) -> None:
     )
     assert result.returncode == 1
     assert "Unknown demand profile 'missing'" in result.stderr
+
+
+def test_additional_files(scenario_path: Path, tmp_path: Path) -> None:
+    assert load_scenario(scenario_path).additional_files == []
+    output = write_sumocfg(load_scenario(scenario_path), "test_profile", tmp_path / "out.sumocfg")
+    assert ET.parse(output).find("input/additional-files") is None
+    paths = [tmp_path / "first.add.xml", tmp_path / "second.add.xml"]
+    for path in paths:
+        path.write_text("<additional/>")
+    data = yaml.safe_load(scenario_path.read_text())
+    data["additional_files"] = [path.name for path in paths]
+    scenario_path.write_text(yaml.safe_dump(data))
+    scenario = load_scenario(scenario_path)
+    assert scenario.additional_files == [path.resolve() for path in paths]
+    output = write_sumocfg(scenario, "test_profile", output)
+    additional = ET.parse(output).find("input/additional-files")
+    assert additional is not None
+    assert additional.attrib["value"] == ",".join(str(path.resolve()) for path in paths)
+
+
+@pytest.mark.parametrize("value", ["file.add.xml", None, ["missing.add.xml"], [False]])
+def test_invalid_additional_files(scenario_path: Path, value: Any) -> None:
+    data = yaml.safe_load(scenario_path.read_text())
+    data["additional_files"] = value
+    scenario_path.write_text(yaml.safe_dump(data))
+    with pytest.raises(ValueError, match="additional_files"):
+        load_scenario(scenario_path)

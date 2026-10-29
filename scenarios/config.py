@@ -2,7 +2,7 @@ import argparse
 import math
 import sys
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,7 @@ class ScenarioConfig:
     network: Path
     demand_profiles: dict[str, DemandProfileConfig]
     step_length_s: float
+    additional_files: list[Path] = field(default_factory=list)
 
 
 def _mapping(value: Any, label: str) -> dict[str, Any]:
@@ -86,7 +87,14 @@ def load_scenario(path: Path) -> ScenarioConfig:
         demand_profiles[profile_name] = DemandProfileConfig(
             profile_name, route_file, duration, warmup
         )
-    return ScenarioConfig(name, network, demand_profiles, float(step))
+    additional = data.get("additional_files", [])
+    if not isinstance(additional, list):
+        raise ValueError("additional_files must be a list")
+    additional_files = [
+        _file(value, path.parent, f"additional_files[{index}]")
+        for index, value in enumerate(additional)
+    ]
+    return ScenarioConfig(name, network, demand_profiles, float(step), additional_files)
 
 
 def write_sumocfg(scenario: ScenarioConfig, profile_name: str, out_path: Path) -> Path:
@@ -98,6 +106,10 @@ def write_sumocfg(scenario: ScenarioConfig, profile_name: str, out_path: Path) -
     inputs = ET.SubElement(root, "input")
     ET.SubElement(inputs, "net-file", value=str(scenario.network))
     ET.SubElement(inputs, "route-files", value=str(profile.route_file))
+    if scenario.additional_files:
+        ET.SubElement(inputs, "additional-files", value=",".join(
+            str(path) for path in scenario.additional_files
+        ))
     timing = ET.SubElement(root, "time")
     ET.SubElement(timing, "begin", value="0")
     ET.SubElement(timing, "end", value=str(profile.warmup_s + profile.duration_s))
