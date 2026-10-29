@@ -198,6 +198,35 @@ def _parse_seeds(value: str) -> list[int]:
     return seeds
 
 
+def _parse_controller_spec(spec: str) -> tuple[str, Callable[[], harness.Controller | None]]:
+    if spec == "none":
+        return spec, lambda: None
+    if spec == "fixed_time":
+        from controllers.fixed_time import FixedTimeController
+
+        return spec, FixedTimeController
+    if spec == "actuated":
+        from controllers.actuated import ActuatedController
+
+        return spec, ActuatedController
+    parts = spec.split(":")
+    if parts[0] != "rl":
+        raise ValueError(f"Unknown controller type: {parts[0]!r}")
+    if len(parts) not in (2, 3) or not all(parts[1:]):
+        raise ValueError("RL controller spec must be rl:<model_path>[:<display_name>]")
+    model_path = Path(parts[1])
+    name = parts[2] if len(parts) == 3 else model_path.stem
+    if not name:
+        raise ValueError("RL controller display name must not be empty")
+
+    def factory() -> harness.Controller:
+        from controllers.rl import RLController
+
+        return RLController(str(model_path))
+
+    return name, factory
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run and report multi-seed SUMO benchmarks")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -205,28 +234,49 @@ def main() -> int:
     run.add_argument("--scenario", type=Path, required=True)
     run.add_argument("--profile", required=True)
     run.add_argument("--seeds", type=_parse_seeds, required=True)
-    run.add_argument("--controller", choices=("none", "fixed_time", "actuated"), required=True)
+    run.add_argument("--controller", choices=("none", "fixed_time", "actuated", "rl"), required=True)
+    run.add_argument("--model-path", type=Path)
     run.add_argument("--out-dir", type=Path, required=True)
+    compare = commands.add_parser("compare")
+    compare.add_argument("--scenario", type=Path, required=True)
+    compare.add_argument("--profile", required=True)
+    compare.add_argument("--seeds", type=_parse_seeds, required=True)
+    compare.add_argument("--controller", action="append", required=True, metavar="SPEC")
+    compare.add_argument("--out-dir", type=Path, required=True)
     args = parser.parse_args()
-    factory: Callable[[], harness.Controller | None]
-    if args.controller == "fixed_time":
-        from controllers.fixed_time import FixedTimeController
-
-        factory = FixedTimeController
-    elif args.controller == "actuated":
-        from controllers.actuated import ActuatedController
-
-        factory = ActuatedController
+    controllers: list[tuple[str, Callable[[], harness.Controller | None]]]
+    if args.command == "compare":
+        try:
+            controllers = [_parse_controller_spec(spec) for spec in args.controller]
+        except ValueError as exc:
+            parser.error(str(exc))
+        names: set[str] = set()
+        for name, _ in controllers:
+            if name in names:
+                parser.error(f"Duplicate controller display name: {name!r}")
+            names.add(name)
     else:
-        factory = lambda: None
-    result = run_multi_seed(
-        load_scenario(args.scenario), args.profile, args.seeds, factory, args.controller
-    )
+        if args.controller == "rl":
+            if args.model_path is None:
+                parser.error("--model-path is required with --controller rl")
+            from controllers.rl import RLController
+
+            factory = lambda: RLController(str(args.model_path))
+            controllers = [(args.controller, factory)]
+        else:
+            if args.model_path is not None:
+                parser.error("--model-path requires --controller rl")
+            controllers = [_parse_controller_spec(args.controller)]
+    scenario = load_scenario(args.scenario)
+    results = [
+        run_multi_seed(scenario, args.profile, args.seeds, factory, name)
+        for name, factory in controllers
+    ]
     table = args.out_dir / "results.csv"
     summary = args.out_dir / "summary.txt"
-    write_results_table([result], table)
-    charts = write_comparison_charts([result], args.out_dir)
-    write_summary([result], summary)
+    write_results_table(results, table)
+    charts = write_comparison_charts(results, args.out_dir)
+    write_summary(results, summary)
     print(f"Wrote {table}, {len(charts)} comparison PNGs in {args.out_dir}, and {summary}")
     return 0
 
