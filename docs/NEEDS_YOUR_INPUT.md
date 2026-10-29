@@ -37,6 +37,13 @@ model is saved to `training/models/live_<timestamp>.zip` when it finishes. Needs
 `websockets` package, which got added as a dev dependency for testing this (see item 12
 below) — already in `uv.lock`, nothing extra to install.
 
+Training now **persists and compounds across sessions** too (item 15 below) — by default
+each new run picks up where the last one for that profile left off, rather than starting
+from a random policy every time, so repeated demo sessions actually build on each other.
+The "Continue from last model" checkbox controls this (on by default); the step counter
+switches to showing lifetime steps plus how many this particular run has added once
+you've resumed at least once.
+
 ## Worth a real look
 
 1. **RESOLVED — Park Avenue was in permanent gridlock, not just heavily used.** You
@@ -161,6 +168,36 @@ below) — already in `uv.lock`, nothing extra to install.
     policy is genuinely improving — that's the curriculum working as intended, not
     regression, but it's a nuance worth explaining out loud in a live demo so a client
     doesn't read a jump as the model getting worse.
+
+15. **Continual learning across sessions (just added, per your request to make training
+    data persist "to allow exponential system growth and efficiency").** Each profile
+    (am_rush, off_peak) now has one stable checkpoint,
+    `training/models/live_latest_<profile>.zip`, that every session for that profile
+    loads from and overwrites at the end — separate from the timestamped
+    `live_<timestamp>.zip` history, which is never overwritten. A few judgment calls
+    worth knowing about:
+    - **Per-profile, not global.** An off_peak session only continues from the off_peak
+      checkpoint, not am_rush's. They're architecturally interchangeable (same
+      observation/action space regardless of demand level), but I kept them separate
+      since the demand characteristics genuinely differ — open to merging them into one
+      checkpoint if you'd rather the two profiles train one shared policy.
+    - **The curriculum ramp still resets each session** — "lifetime timesteps" compounds,
+      but each run still starts its OWN demand ramp at 20% and climbs to 100% over ITS
+      OWN requested budget, regardless of how much lifetime training has already
+      happened. This seemed like the right call for a demo (every session should still
+      visibly show the ramp), but means the curriculum isn't itself tracking lifetime
+      progress — only the policy's weights are.
+    - **A stale or incompatible checkpoint falls back to a fresh policy automatically**
+      (try/except around the load, verified with a test that writes garbage bytes to the
+      checkpoint and confirms training still completes normally) rather than failing a
+      demo session outright.
+    - **Verified for real**, not just in pytest: ran two sequential sessions against the
+      live running server and confirmed the second one's `resumed_from_timesteps`
+      exactly matched the first one's final step count. (First attempt at this showed a
+      false negative because I had a background `pytest` run concurrently touching the
+      same real `training/models/` directory as my manual test — worth knowing if you
+      ever see odd resume behavior while tests are running against a live server at the
+      same time; it's a shared-file race in how I was testing, not a bug in the feature.)
 
 ## Smaller things, fine as defaults but flagged
 
