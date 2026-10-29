@@ -133,7 +133,8 @@
   </div>
   <canvas id="reward-chart" width="680" height="220"></canvas>
   <div style="font-size:11px;color:var(--muted);margin:8px 0 4px">
-    EFFICIENCY &mdash; <span style="color:#f472b6">seconds waiting per car on the road</span>
+    EFFICIENCY &mdash; <span style="color:#f472b680">raw</span> /
+    <span style="color:#f472b6">15-step rolling avg</span> seconds waiting per car
   </div>
   <canvas id="efficiency-chart" width="680" height="220"></canvas>
 </div>
@@ -528,7 +529,8 @@ let liveNetworkScenario = null;
 const chartCtx = rewardChart.getContext("2d");
 const efficiencyCtx = efficiencyChart.getContext("2d");
 const chartHistory = { steps: [], stepReward: [], episodeSteps: [], episodeReward: [] };
-const efficiencyHistory = { steps: [], wait: [] };
+const efficiencyHistory = { steps: [], wait: [], smoothed: [] };
+const EFFICIENCY_SMOOTHING_WINDOW = 15;
 
 function resetChart() {
   chartHistory.steps = [];
@@ -537,6 +539,7 @@ function resetChart() {
   chartHistory.episodeReward = [];
   efficiencyHistory.steps = [];
   efficiencyHistory.wait = [];
+  efficiencyHistory.smoothed = [];
   statVehicles.textContent = "–";
   statDemand.textContent = "–";
   statWait.textContent = "–";
@@ -585,7 +588,8 @@ function drawChart() {
 
 function drawEfficiencyChart() {
   drawLineChart(efficiencyChart, efficiencyCtx, [
-    { steps: efficiencyHistory.steps, values: efficiencyHistory.wait, color: "#f472b6" },
+    { steps: efficiencyHistory.steps, values: efficiencyHistory.wait, color: "#f472b680" },
+    { steps: efficiencyHistory.steps, values: efficiencyHistory.smoothed, color: "#f472b6" },
   ]);
 }
 
@@ -613,6 +617,8 @@ function handleLiveMessage(event) {
     drawChart();
     efficiencyHistory.steps.push(msg.timesteps);
     efficiencyHistory.wait.push(msg.waiting_time_per_vehicle);
+    const recent = efficiencyHistory.wait.slice(-EFFICIENCY_SMOOTHING_WINDOW);
+    efficiencyHistory.smoothed.push(recent.reduce((sum, v) => sum + v, 0) / recent.length);
     drawEfficiencyChart();
     statVehicles.textContent = msg.vehicle_count;
     statDemand.textContent = `${Math.round(msg.demand_fraction * 100)}%`;
