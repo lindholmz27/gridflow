@@ -14,3 +14,5 @@ Starting point only — verify before commercial use (see PROJECT_SPEC.md sectio
 | Gymnasium | MIT | RL environment API. |
 | Stable-Baselines3 | MIT | RL algorithms (PPO). |
 | PyTorch | BSD-3-Clause | Stable-Baselines3's backend. |
+| FastAPI | MIT | Dashboard backend. |
+| uvicorn | BSD-3-Clause | ASGI server for the dashboard backend. |

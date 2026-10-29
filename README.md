@@ -21,4 +21,6 @@ See `docs/network_import.md` for how the network itself was built from OpenStree
 
 ## Status
 
-M0 (setup) and M1 (Midtown East scenario: network, demand profiles, scenario config) complete. M2 (fixed-time baseline controller + benchmark harness) built; results/charts output not yet wired up. See `PROJECT_SPEC.md` section 9 for the full milestone list.
+M0 (setup), M1 (Midtown East scenario), M2 (fixed-time baseline + benchmark harness + results/charts), M3 (actuated adaptive controller), M5 (replay recording) complete. M4 (RL) has a working shared-policy environment and training pipeline — see `docs/rl_design.md` for the design and `docs/NEEDS_YOUR_INPUT.md` for what to review. M6 (dashboard) backend in progress; frontend not started (needs a framework decision — see `docs/NEEDS_YOUR_INPUT.md`). See `PROJECT_SPEC.md` section 9 for the full milestone list and `docs/results/` for real benchmark comparisons.
+
+**Read `docs/NEEDS_YOUR_INPUT.md` first** if you're picking this project back up — it tracks every judgment call made autonomously, bugs found and fixed, and what still needs your review.
