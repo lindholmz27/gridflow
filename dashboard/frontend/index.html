@@ -64,6 +64,11 @@
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
   #chart-panel { position: fixed; right: 14px; bottom: 76px; width: 340px; }
   #chart-panel canvas { display: block; width: 100%; height: 110px; }
+  #live-stats {
+    display: flex; justify-content: space-between; font-size: 10px; color: var(--muted);
+    margin-bottom: 8px; letter-spacing: 0.02em;
+  }
+  #live-stats b { display: block; font-size: 14px; color: var(--text); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -115,10 +120,19 @@
   </div>
 </div>
 <div id="chart-panel" class="panel" style="display:none">
+  <div id="live-stats">
+    <span>CARS ON ROAD <b id="stat-vehicles">–</b></span>
+    <span>DEMAND LEVEL <b id="stat-demand">–</b></span>
+    <span>AVG WAIT/CAR <b id="stat-wait">–</b></span>
+  </div>
   <div style="font-size:11px;color:var(--muted);margin-bottom:4px">
     REWARD &mdash; <span style="color:#4ade80">step mean</span> / <span style="color:#60a5fa">episode mean</span>
   </div>
   <canvas id="reward-chart" width="680" height="220"></canvas>
+  <div style="font-size:11px;color:var(--muted);margin:8px 0 4px">
+    EFFICIENCY &mdash; <span style="color:#f472b6">seconds waiting per car on the road</span>
+  </div>
+  <canvas id="efficiency-chart" width="680" height="220"></canvas>
 </div>
 
 <script type="importmap">
@@ -153,6 +167,10 @@ const liveStartBtn = document.getElementById("live-start");
 const liveStopBtn = document.getElementById("live-stop");
 const chartPanel = document.getElementById("chart-panel");
 const rewardChart = document.getElementById("reward-chart");
+const efficiencyChart = document.getElementById("efficiency-chart");
+const statVehicles = document.getElementById("stat-vehicles");
+const statDemand = document.getElementById("stat-demand");
+const statWait = document.getElementById("stat-wait");
 
 function setStatus(text) { statusEl.textContent = text; statusEl.style.display = text ? "block" : "none"; }
 
@@ -504,45 +522,67 @@ async function selectRecording(path) {
 let liveSocket = null;
 let liveNetworkScenario = null;
 const chartCtx = rewardChart.getContext("2d");
+const efficiencyCtx = efficiencyChart.getContext("2d");
 const chartHistory = { steps: [], stepReward: [], episodeSteps: [], episodeReward: [] };
+const efficiencyHistory = { steps: [], wait: [] };
 
 function resetChart() {
   chartHistory.steps = [];
   chartHistory.stepReward = [];
   chartHistory.episodeSteps = [];
   chartHistory.episodeReward = [];
+  efficiencyHistory.steps = [];
+  efficiencyHistory.wait = [];
+  statVehicles.textContent = "–";
+  statDemand.textContent = "–";
+  statWait.textContent = "–";
   drawChart();
+  drawEfficiencyChart();
 }
 
-function drawChart() {
-  const w = rewardChart.width;
-  const h = rewardChart.height;
-  chartCtx.clearRect(0, 0, w, h);
-  chartCtx.fillStyle = "#0e1419";
-  chartCtx.fillRect(0, 0, w, h);
-  const allValues = chartHistory.stepReward.concat(chartHistory.episodeReward);
+// Shared renderer for both line charts: each series is {steps, values, color}, all
+// sharing one x-axis (training timesteps) so the two canvases stay time-aligned.
+function drawLineChart(canvas, ctx, series) {
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = "#0e1419";
+  ctx.fillRect(0, 0, w, h);
+  const allValues = series.flatMap((s) => s.values);
   if (allValues.length < 2) return;
+  const allSteps = series.flatMap((s) => s.steps);
   const minV = Math.min(...allValues);
   const maxV = Math.max(...allValues);
   const range = maxV - minV || 1;
-  const maxStep = chartHistory.steps[chartHistory.steps.length - 1] || 1;
+  const maxStep = Math.max(...allSteps) || 1;
   const toXY = (step, value) => [
     (step / maxStep) * (w - 8) + 4,
     h - 4 - ((value - minV) / range) * (h - 8),
   ];
-  const drawLine = (steps, values, color) => {
-    if (values.length < 2) return;
-    chartCtx.strokeStyle = color;
-    chartCtx.lineWidth = 2;
-    chartCtx.beginPath();
+  for (const { steps, values, color } of series) {
+    if (values.length < 2) continue;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
     steps.forEach((step, i) => {
       const [x, y] = toXY(step, values[i]);
-      if (i === 0) chartCtx.moveTo(x, y); else chartCtx.lineTo(x, y);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     });
-    chartCtx.stroke();
-  };
-  drawLine(chartHistory.steps, chartHistory.stepReward, "#4ade8099");
-  drawLine(chartHistory.episodeSteps, chartHistory.episodeReward, "#60a5fa");
+    ctx.stroke();
+  }
+}
+
+function drawChart() {
+  drawLineChart(rewardChart, chartCtx, [
+    { steps: chartHistory.steps, values: chartHistory.stepReward, color: "#4ade8099" },
+    { steps: chartHistory.episodeSteps, values: chartHistory.episodeReward, color: "#60a5fa" },
+  ]);
+}
+
+function drawEfficiencyChart() {
+  drawLineChart(efficiencyChart, efficiencyCtx, [
+    { steps: efficiencyHistory.steps, values: efficiencyHistory.wait, color: "#f472b6" },
+  ]);
 }
 
 async function ensureLiveNetwork() {
@@ -565,6 +605,12 @@ function handleLiveMessage(event) {
       chartHistory.episodeReward.push(msg.episode_reward_mean);
     }
     drawChart();
+    efficiencyHistory.steps.push(msg.timesteps);
+    efficiencyHistory.wait.push(msg.waiting_time_per_vehicle);
+    drawEfficiencyChart();
+    statVehicles.textContent = msg.vehicle_count;
+    statDemand.textContent = `${Math.round(msg.demand_fraction * 100)}%`;
+    statWait.textContent = `${msg.waiting_time_per_vehicle.toFixed(1)}s`;
   } else if (msg.type === "done") {
     setLiveRunning(false);
     setStatus(`Training finished (${msg.model_path}).`);
@@ -631,6 +677,9 @@ async function syncLiveStatus() {
     const status = await getJSON("/api/training/status");
     setLiveRunning(Boolean(status.running));
     if (status.running) {
+      statVehicles.textContent = status.vehicle_count;
+      statDemand.textContent = `${Math.round(status.demand_fraction * 100)}%`;
+      statWait.textContent = `${status.waiting_time_per_vehicle.toFixed(1)}s`;
       await ensureLiveNetwork();
       openLiveSocket();
     }

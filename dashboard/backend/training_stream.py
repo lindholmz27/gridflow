@@ -1,7 +1,9 @@
 import queue
 import threading
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
@@ -10,23 +12,112 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecMonitor
 
 from benchmark.recorder import _vehicle_state
-from scenarios.config import load_scenario
+from scenarios.config import DemandProfileConfig, ScenarioConfig, load_scenario
 from training.env import TrafficSignalVecEnv
+
+# Live training ramps demand up over the course of a run -- a short demo should visibly
+# start light and get busier, not throw full rush-hour volume at an undertrained policy
+# from step one. Fractions of the base profile's full vehicle count, reached in equal
+# slices of training progress (see _select_stage).
+CURRICULUM_DEMAND_FRACTIONS: tuple[float, ...] = (0.2, 0.4, 0.6, 0.8, 1.0)
+
+
+def _thin_route_file(source: Path, fraction: float, out_path: Path) -> None:
+    root = ET.parse(source).getroot()
+    kept = ET.Element(root.tag, root.attrib)
+    carry = 0.0
+    for child in root:
+        if child.tag != "vehicle":
+            kept.append(child)
+            continue
+        carry += fraction
+        if carry >= 1.0:
+            carry -= 1.0
+            kept.append(child)
+    ET.indent(kept)
+    ET.ElementTree(kept).write(out_path, encoding="utf-8", xml_declaration=True)
+
+
+def _build_curriculum_stages(
+    scenario: ScenarioConfig, profile_name: str, stage_dir: Path,
+) -> list[tuple[float, str]]:
+    """Registers one synthetic, thinned demand profile per fraction (below 1.0) directly
+    into `scenario.demand_profiles` (in memory only -- never written back to
+    scenario.yaml) and returns [(fraction, profile_name), ...] in increasing order. The
+    1.0 stage reuses the original profile/route file exactly, rather than a redundant
+    untouched copy.
+    """
+    base = scenario.demand_profiles[profile_name]
+    stages: list[tuple[float, str]] = []
+    for fraction in CURRICULUM_DEMAND_FRACTIONS:
+        if fraction >= 1.0:
+            stages.append((1.0, profile_name))
+            continue
+        stage_name = f"{profile_name}__curriculum_{int(fraction * 100)}"
+        route_path = stage_dir / f"{stage_name}.rou.xml"
+        _thin_route_file(base.route_file, fraction, route_path)
+        scenario.demand_profiles[stage_name] = DemandProfileConfig(
+            stage_name, route_path, base.duration_s, base.warmup_s,
+        )
+        stages.append((fraction, stage_name))
+    return stages
+
+
+def _select_stage(progress_fraction: float, stages: list[tuple[float, str]]) -> tuple[float, str]:
+    index = min(len(stages) - 1, int(progress_fraction * len(stages)))
+    return stages[index]
+
+
+class _Progress:
+    def __init__(self) -> None:
+        self.fraction = 0.0
+
+
+class _CurriculumVecEnv(TrafficSignalVecEnv):
+    """Picks a (possibly new, higher-demand) stage at every reset(), including the one
+    SB3 issues automatically when an episode ends mid-training -- so a long enough run
+    visibly ramps up traffic as it goes, using training progress measured at that exact
+    moment (updated by _StreamCallback just before each step, so it's at most one
+    decision interval stale relative to the model's own timestep counter).
+    """
+
+    def __init__(
+        self, scenario: ScenarioConfig, stages: list[tuple[float, str]],
+        progress: _Progress, **kwargs: Any,
+    ) -> None:
+        self._stages = stages
+        self._progress = progress
+        self.demand_fraction, initial_profile = stages[0]
+        super().__init__(scenario, initial_profile, **kwargs)
+
+    def reset(self) -> np.ndarray:
+        self.demand_fraction, self.profile_name = _select_stage(self._progress.fraction, self._stages)
+        self.profile = self.scenario.demand_profiles[self.profile_name]
+        return super().reset()
 
 
 class _StreamCallback(BaseCallback):
-    def __init__(self, session: "LiveTrainingSession", env: TrafficSignalVecEnv) -> None:
+    def __init__(
+        self, session: "LiveTrainingSession", env: _CurriculumVecEnv,
+        progress: _Progress, total_timesteps: int,
+    ) -> None:
         super().__init__()
         self.session = session
         self.env = env
+        self.progress = progress
+        self.total_timesteps = total_timesteps
         self.episode_count = 0
 
     def _on_step(self) -> bool:
+        self.progress.fraction = min(1.0, self.model.num_timesteps / self.total_timesteps)
         traci = self.env.traci
+        vehicle_ids = traci.vehicle.getIDList()
         vehicles: list[list[str | float]] = []
-        for vehicle_id in traci.vehicle.getIDList():
+        waiting_total = 0.0
+        for vehicle_id in vehicle_ids:
             x, y = traci.vehicle.getPosition(vehicle_id)
             speed = float(traci.vehicle.getSpeed(vehicle_id))
+            waiting_total += float(traci.vehicle.getWaitingTime(vehicle_id))
             vehicles.append([
                 vehicle_id, float(x), float(y), float(traci.vehicle.getAngle(vehicle_id)),
                 speed, _vehicle_state(speed, traci.vehicle.getAllowedSpeed(vehicle_id) or 1.0),
@@ -40,6 +131,7 @@ class _StreamCallback(BaseCallback):
         episodes = self.model.ep_info_buffer
         # Step rewards remain responsive between completed episodes; episode rewards use SB3's window.
         episode_mean = float(np.mean([info["r"] for info in episodes])) if episodes else None
+        vehicle_count = len(vehicle_ids)
         message = {
             "type": "frame", "t": float(traci.simulation.getTime()),
             "vehicles": vehicles,
@@ -48,6 +140,13 @@ class _StreamCallback(BaseCallback):
             "timesteps": int(self.model.num_timesteps),
             "step_reward_mean": float(np.mean(self.locals["rewards"])),
             "episode_reward_mean": episode_mean, "episode_count": self.episode_count,
+            "vehicle_count": vehicle_count,
+            # The efficiency tracker: total time vehicles spend waiting at red lights
+            # right now, relative to how many are on the road -- a plain, client-facing
+            # number (lower is better) distinct from the signed, summed-per-decision RL
+            # reward above.
+            "waiting_time_per_vehicle": waiting_total / vehicle_count if vehicle_count else 0.0,
+            "demand_fraction": self.env.demand_fraction,
         }
         self.session._frame(message)
         return not self.session._stop.is_set()
@@ -69,6 +168,8 @@ class LiveTrainingSession:
         self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
         self._status: dict[str, Any] = {
             "running": False, "timesteps": 0, "episode_reward_mean": None, "episode_count": 0,
+            "vehicle_count": 0, "waiting_time_per_vehicle": 0.0,
+            "demand_fraction": CURRICULUM_DEMAND_FRACTIONS[0],
         }
 
     def start(self) -> None:
@@ -120,21 +221,30 @@ class LiveTrainingSession:
         with self._lock:
             self._status.update({key: message[key] for key in (
                 "timesteps", "episode_reward_mean", "episode_count",
+                "vehicle_count", "waiting_time_per_vehicle", "demand_fraction",
             )})
             self._broadcast(message)
 
     def _run(self) -> None:
-        env: TrafficSignalVecEnv | None = None
+        env: _CurriculumVecEnv | None = None
+        curriculum_dir: TemporaryDirectory[str] | None = None
         terminal: dict[str, Any]
         try:
-            env = TrafficSignalVecEnv(
-                load_scenario(self.scenario_path), self.profile_name, seed=self.seed,
+            scenario = load_scenario(self.scenario_path)
+            curriculum_dir = TemporaryDirectory(prefix="gridflow-curriculum-")
+            stages = _build_curriculum_stages(scenario, self.profile_name, Path(curriculum_dir.name))
+            progress = _Progress()
+            env = _CurriculumVecEnv(
+                scenario, stages, progress, seed=self.seed,
                 decision_interval_s=self.decision_interval_s,
             )
             monitored = VecMonitor(env)
             model = PPO("MlpPolicy", monitored, n_steps=8, batch_size=26,
                         seed=self.seed, device="cpu")
-            model.learn(total_timesteps=self.total_timesteps, callback=_StreamCallback(self, env))
+            model.learn(
+                total_timesteps=self.total_timesteps,
+                callback=_StreamCallback(self, env, progress, self.total_timesteps),
+            )
             path = Path(__file__).resolve().parents[2] / "training" / "models" / f"live_{time.time_ns()}.zip"
             path.parent.mkdir(parents=True, exist_ok=True)
             model.save(path)
@@ -147,6 +257,8 @@ class LiveTrainingSession:
                     env.close()
                 except Exception as exc:
                     terminal = {"type": "error", "message": str(exc)}
+            if curriculum_dir is not None:
+                curriculum_dir.cleanup()
             with self._lock:
                 self._status["running"] = False
                 self._broadcast(terminal)

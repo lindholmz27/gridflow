@@ -6,9 +6,11 @@ import socket
 import struct
 import threading
 import time
+import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -17,7 +19,14 @@ import pytest
 import uvicorn
 
 from dashboard.backend import main
-from dashboard.backend.training_stream import LiveTrainingSession
+from dashboard.backend.training_stream import (
+    CURRICULUM_DEMAND_FRACTIONS,
+    LiveTrainingSession,
+    _build_curriculum_stages,
+    _select_stage,
+    _thin_route_file,
+)
+from scenarios.config import load_scenario
 
 
 class WebSocketClient(AbstractContextManager["WebSocketClient"]):
@@ -131,7 +140,8 @@ def frames_until_done(ws: WebSocketClient) -> tuple[list[dict[str, Any]], dict[s
             return frames, message
         assert set(message) == {
             "type", "t", "vehicles", "signals", "timesteps", "step_reward_mean",
-            "episode_reward_mean", "episode_count",
+            "episode_reward_mean", "episode_count", "vehicle_count",
+            "waiting_time_per_vehicle", "demand_fraction",
         }
         assert isinstance(message["vehicles"], list)
         assert isinstance(message["signals"], list) and message["signals"]
@@ -140,6 +150,9 @@ def frames_until_done(ws: WebSocketClient) -> tuple[list[dict[str, Any]], dict[s
         assert isinstance(message["step_reward_mean"], float)
         assert message["episode_reward_mean"] is None or isinstance(message["episode_reward_mean"], float)
         assert isinstance(message["episode_count"], int)
+        assert message["vehicle_count"] == len(message["vehicles"])
+        assert isinstance(message["waiting_time_per_vehicle"], float)
+        assert message["demand_fraction"] in CURRICULUM_DEMAND_FRACTIONS
         for vehicle in message["vehicles"]:
             assert len(vehicle) == 6 and vehicle[-1] in {"moving", "slowing", "stopped"}
         if frames:
@@ -210,7 +223,7 @@ def test_training_error_is_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("startup failed")
 
-    monkeypatch.setattr(training_stream, "TrafficSignalVecEnv", fail)
+    monkeypatch.setattr(training_stream, "_CurriculumVecEnv", fail)
     session = LiveTrainingSession(
         main.SCENARIOS_DIR / "midtown_east/scenario.yaml", "off_peak", 312,
     )
@@ -219,3 +232,46 @@ def test_training_error_is_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     assert subscriber.get(timeout=10) == {"type": "error", "message": "startup failed"}
     session.stop()
     assert not session.status["running"]
+
+
+def test_thin_route_file(tmp_path: Path) -> None:
+    source = tmp_path / "source.rou.xml"
+    source.write_text(
+        "<routes>" + "".join(f'<vehicle id="{i}" depart="{i}"/>' for i in range(10)) + "</routes>"
+    )
+    out = tmp_path / "thinned.rou.xml"
+    _thin_route_file(source, 0.5, out)
+    kept = ET.parse(out).getroot()
+    assert [child.get("id") for child in kept if child.tag == "vehicle"] == [
+        "1", "3", "5", "7", "9",
+    ]
+
+
+def test_build_curriculum_stages_increase_monotonically() -> None:
+    scenario = load_scenario(main.SCENARIOS_DIR / "midtown_east/scenario.yaml")
+    base_count = sum(
+        1 for _, element in ET.iterparse(scenario.demand_profiles["off_peak"].route_file, events=("end",))
+        if element.tag == "vehicle"
+    )
+    with TemporaryDirectory() as tmp:
+        stages = _build_curriculum_stages(scenario, "off_peak", Path(tmp))
+        assert [fraction for fraction, _ in stages] == list(CURRICULUM_DEMAND_FRACTIONS)
+        assert stages[-1] == (1.0, "off_peak")
+        counts = [
+            sum(
+                1 for _, element in ET.iterparse(scenario.demand_profiles[name].route_file, events=("end",))
+                if element.tag == "vehicle"
+            )
+            for _, name in stages
+        ]
+        assert counts == sorted(counts)
+        assert counts[-1] == base_count
+
+
+def test_select_stage_boundaries() -> None:
+    stages = [(0.2, "a"), (0.4, "b"), (0.6, "c"), (0.8, "d"), (1.0, "e")]
+    assert _select_stage(0.0, stages) == (0.2, "a")
+    assert _select_stage(0.19, stages) == (0.2, "a")
+    assert _select_stage(0.2, stages) == (0.4, "b")
+    assert _select_stage(0.99, stages) == (1.0, "e")
+    assert _select_stage(1.0, stages) == (1.0, "e")
