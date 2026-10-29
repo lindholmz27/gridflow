@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>GridFlow Replay</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #11161d;
+    --border: #2a3542;
+    --text: #e6edf3;
+    --muted: #8a97a6;
+    --accent: #4ade80;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    overflow: hidden;
+  }
+  #scene { position: fixed; inset: 0; }
+  #ui {
+    position: fixed; inset: 0; pointer-events: none;
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: 14px; gap: 10px;
+  }
+  .panel {
+    pointer-events: auto;
+    background: rgba(17, 22, 29, 0.88);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    backdrop-filter: blur(6px);
+  }
+  #top-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  #top-bar label { font-size: 12px; color: var(--muted); margin-right: 4px; }
+  select, button {
+    background: #0e1419; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px; font-size: 13px; cursor: pointer;
+  }
+  select:hover, button:hover { border-color: #3a4a5c; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  #metrics { display: flex; gap: 18px; font-size: 13px; }
+  #metrics .metric { display: flex; flex-direction: column; }
+  #metrics .metric span.label { color: var(--muted); font-size: 11px; }
+  #metrics .metric span.value { font-variant-numeric: tabular-nums; font-size: 16px; }
+  #legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+  #legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  #bottom-bar { display: flex; align-items: center; gap: 10px; }
+  #scrub { flex: 1; accent-color: var(--accent); }
+  #status { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    color: var(--muted); font-size: 14px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="scene"></div>
+<div id="status">Loading…</div>
+<div id="ui">
+  <div id="top-bar" class="panel">
+    <label for="recording-select">Recording</label>
+    <select id="recording-select"></select>
+    <div id="legend">
+      <span><span class="dot" style="background:#4ade80"></span>moving</span>
+      <span><span class="dot" style="background:#fbbf24"></span>slowing</span>
+      <span><span class="dot" style="background:#f87171"></span>stopped</span>
+    </div>
+    <div id="metrics">
+      <div class="metric"><span class="label">SIM TIME</span><span class="value" id="metric-time">–</span></div>
+      <div class="metric"><span class="label">VEHICLES</span><span class="value" id="metric-count">–</span></div>
+      <div class="metric"><span class="label">CONTROLLER</span><span class="value" id="metric-controller">–</span></div>
+    </div>
+  </div>
+  <div id="bottom-bar" class="panel">
+    <button id="play-pause" disabled>▶</button>
+    <input type="range" id="scrub" min="0" max="0" value="0" disabled />
+    <select id="speed">
+      <option value="1">1x</option>
+      <option value="2">2x</option>
+      <option value="4" selected>4x</option>
+      <option value="8">8x</option>
+    </select>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+} }
+</script>
+<script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const STATE_COLOR = { moving: 0x4ade80, slowing: 0xfbbf24, stopped: 0xf87171 };
+const statusEl = document.getElementById("status");
+const recordingSelect = document.getElementById("recording-select");
+const playPauseBtn = document.getElementById("play-pause");
+const scrub = document.getElementById("scrub");
+const speedSelect = document.getElementById("speed");
+const metricTime = document.getElementById("metric-time");
+const metricCount = document.getElementById("metric-count");
+const metricController = document.getElementById("metric-controller");
+
+function setStatus(text) { statusEl.textContent = text; statusEl.style.display = text ? "block" : "none"; }
+
+// --- Three.js scene -------------------------------------------------------
+const container = document.getElementById("scene");
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0f14);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1, 20000);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+container.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+const roadGroup = new THREE.Group();
+scene.add(roadGroup);
+const tlsGroup = new THREE.Group();
+scene.add(tlsGroup);
+
+let center = { x: 0, y: 0 };
+
+function buildNetwork(network) {
+  roadGroup.clear();
+  tlsGroup.clear();
+  const [xmin, ymin, xmax, ymax] = network.bounds;
+  center = { x: (xmin + xmax) / 2, y: (ymin + ymax) / 2 };
+
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry((xmax - xmin) * 1.6, (ymax - ymin) * 1.6),
+    new THREE.MeshBasicMaterial({ color: 0x0d1319 }),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  scene.add(ground);
+
+  const roadMaterial = new THREE.LineBasicMaterial({ color: 0x3a4a5c });
+  for (const edge of network.edges) {
+    const points = edge.shape.map((p) => new THREE.Vector3(p[0] - center.x, 0.1, p[1] - center.y));
+    if (points.length < 2) continue;
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    roadGroup.add(new THREE.Line(geometry, roadMaterial));
+  }
+
+  const tlsGeometry = new THREE.SphereGeometry(3, 12, 12);
+  for (const tls of network.tls) {
+    const mesh = new THREE.Mesh(tlsGeometry, new THREE.MeshBasicMaterial({ color: 0x555555 }));
+    mesh.position.set(tls.x - center.x, 3, tls.y - center.y);
+    mesh.userData.tlsId = tls.id;
+    tlsGroup.add(mesh);
+  }
+
+  const span = Math.max(xmax - xmin, ymax - ymin);
+  camera.position.set(0, span * 0.8, span * 0.65);
+  controls.target.set(0, 0, 0);
+  controls.update();
+}
+
+// Vehicles: a growing pool of small boxes, reused across frames.
+const vehiclePool = [];
+const vehicleGeometry = new THREE.BoxGeometry(4, 2, 2);
+function vehicleMeshAt(index) {
+  while (vehiclePool.length <= index) {
+    const mesh = new THREE.Mesh(vehicleGeometry, new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
+    mesh.visible = false;
+    scene.add(mesh);
+    vehiclePool.push(mesh);
+  }
+  return vehiclePool[index];
+}
+
+function renderStep(step) {
+  const vehicles = step.vehicles;
+  for (let i = 0; i < vehicles.length; i++) {
+    const [id, x, y, angle, speed, state] = vehicles[i];
+    const mesh = vehicleMeshAt(i);
+    mesh.visible = true;
+    mesh.position.set(x - center.x, 1, y - center.y);
+    mesh.rotation.y = -(angle * Math.PI) / 180;
+    mesh.material.color.setHex(STATE_COLOR[state] ?? 0x8a97a6);
+  }
+  for (let i = vehicles.length; i < vehiclePool.length; i++) vehiclePool[i].visible = false;
+
+  const signalById = new Map(step.signals);
+  for (const mesh of tlsGroup.children) {
+    const state = signalById.get(mesh.userData.tlsId) || "";
+    const green = state.includes("G") || state.includes("g");
+    const yellow = state.includes("y");
+    mesh.material.color.setHex(green ? 0x4ade80 : yellow ? 0xfbbf24 : 0xf87171);
+  }
+
+  metricTime.textContent = `${step.t.toFixed(0)}s`;
+  metricCount.textContent = vehicles.length;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+
+// --- Data loading -----------------------------------------------------
+async function getJSON(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`${path}: ${response.status}`);
+  return response.json();
+}
+
+async function loadReplay(path) {
+  const response = await fetch(`/api/recordings/${path}`);
+  if (!response.ok) throw new Error(`recording ${path}: ${response.status}`);
+  const compressed = new Uint8Array(await response.arrayBuffer());
+  const text = pako.ungzip(compressed, { to: "string" });
+  const lines = text.split("\n").filter(Boolean);
+  const header = JSON.parse(lines[0]);
+  const steps = lines.slice(1).map((line) => JSON.parse(line));
+  return { header, steps };
+}
+
+let steps = [];
+let playing = false;
+let frameIndex = 0;
+let lastFrameTime = 0;
+
+function setFrame(index) {
+  frameIndex = Math.max(0, Math.min(index, steps.length - 1));
+  scrub.value = frameIndex;
+  if (steps[frameIndex]) renderStep(steps[frameIndex]);
+}
+
+function tick(now) {
+  if (playing && steps.length) {
+    const speed = Number(speedSelect.value);
+    const stepSeconds = steps.length > 1 ? steps[1].t - steps[0].t : 1;
+    const framesPerSecondOfPlayback = speed / Math.max(stepSeconds, 0.001);
+    if (now - lastFrameTime > 1000 / Math.max(framesPerSecondOfPlayback, 1)) {
+      lastFrameTime = now;
+      if (frameIndex >= steps.length - 1) { playing = false; playPauseBtn.textContent = "▶"; }
+      else setFrame(frameIndex + 1);
+    }
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+playPauseBtn.addEventListener("click", () => {
+  playing = !playing;
+  playPauseBtn.textContent = playing ? "⏸" : "▶";
+});
+scrub.addEventListener("input", () => setFrame(Number(scrub.value)));
+
+async function selectRecording(path) {
+  setStatus("Loading replay…");
+  playing = false;
+  playPauseBtn.textContent = "▶";
+  playPauseBtn.disabled = true;
+  scrub.disabled = true;
+  try {
+    const network = await getJSON(`/api/scenarios/${encodeURIComponent(
+      recordingSelect.selectedOptions[0].dataset.scenario,
+    )}/network`);
+    buildNetwork(network);
+    const replay = await loadReplay(path);
+    steps = replay.steps;
+    metricController.textContent = replay.header.controller_name;
+    scrub.max = Math.max(steps.length - 1, 0);
+    scrub.disabled = steps.length === 0;
+    playPauseBtn.disabled = steps.length === 0;
+    setFrame(0);
+    setStatus(steps.length ? "" : "Replay has no recorded steps.");
+  } catch (err) {
+    setStatus(`Failed to load: ${err.message}`);
+  }
+}
+
+async function init() {
+  try {
+    const recordings = await getJSON("/api/recordings");
+    if (!recordings.length) {
+      setStatus("No recordings yet. Generate one with: python -m benchmark.recorder …");
+      return;
+    }
+    recordingSelect.innerHTML = "";
+    for (const recording of recordings) {
+      const option = document.createElement("option");
+      option.value = recording.path;
+      option.dataset.scenario = recording.scenario_name;
+      option.textContent = `${recording.scenario_name} / ${recording.profile_name} / ${recording.controller_name} (seed ${recording.seed})`;
+      recordingSelect.appendChild(option);
+    }
+    recordingSelect.addEventListener("change", () => selectRecording(recordingSelect.value));
+    await selectRecording(recordingSelect.value);
+  } catch (err) {
+    setStatus(`Failed to load dashboard: ${err.message}`);
+  }
+}
+init();
+</script>
+</body>
+</html>

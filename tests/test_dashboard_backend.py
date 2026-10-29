@@ -88,6 +88,28 @@ def test_scenarios(server: _LiveServer) -> None:
     ]
 
 
+def test_network(server: _LiveServer) -> None:
+    network = server.get_json("/api/scenarios/midtown_east/network")
+    assert len(network["edges"]) == 61
+    assert len(network["bounds"]) == 4
+    for edge in network["edges"]:
+        assert edge["id"]
+        assert len(edge["shape"]) >= 2
+        for point in edge["shape"]:
+            assert len(point) == 2
+    assert len(network["tls"]) == 13
+    xmin, ymin, xmax, ymax = network["bounds"]
+    for tls in network["tls"]:
+        assert tls["id"]
+        assert xmin <= tls["x"] <= xmax
+        assert ymin <= tls["y"] <= ymax
+
+
+def test_network_missing_scenario(server: _LiveServer) -> None:
+    status, _, _ = server.get("/api/scenarios/does_not_exist/network")
+    assert status == 404
+
+
 def test_recordings(server: _LiveServer, recording: Path) -> None:
     assert server.get_json("/api/recordings") == [{
         "path": "nested/native.jsonl.gz", "scenario_name": "test_scenario",
