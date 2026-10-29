@@ -75,10 +75,11 @@
     <button id="play-pause" disabled>▶</button>
     <input type="range" id="scrub" min="0" max="0" value="0" disabled />
     <select id="speed">
-      <option value="1">1x</option>
-      <option value="2">2x</option>
-      <option value="4" selected>4x</option>
-      <option value="8">8x</option>
+      <option value="5">5x</option>
+      <option value="15">15x</option>
+      <option value="30" selected>30x</option>
+      <option value="60">60x</option>
+      <option value="120">120x</option>
     </select>
   </div>
 </div>
@@ -394,14 +395,25 @@ function setFrame(index) {
 }
 
 function tick(now) {
-  if (playing && steps.length) {
+  if (playing && steps.length > 1) {
     const speed = Number(speedSelect.value);
-    const stepSeconds = steps.length > 1 ? steps[1].t - steps[0].t : 1;
-    const framesPerSecondOfPlayback = speed / Math.max(stepSeconds, 0.001);
-    if (now - lastFrameTime > 1000 / Math.max(framesPerSecondOfPlayback, 1)) {
-      lastFrameTime = now;
-      if (frameIndex >= steps.length - 1) { playing = false; playPauseBtn.textContent = "▶"; }
-      else setFrame(frameIndex + 1);
+    const stepSeconds = steps[1].t - steps[0].t || 1;
+    if (!lastFrameTime) lastFrameTime = now;
+    // Advance by however many recorded steps the elapsed real time covers at the
+    // chosen speed, rather than one step per rendered frame -- at high speeds
+    // (e.g. 60x+) one-step-per-frame would be capped by the display's refresh
+    // rate and silently play slower than the selected speed.
+    const simSecondsElapsed = ((now - lastFrameTime) / 1000) * speed;
+    const stepsToAdvance = Math.floor(simSecondsElapsed / stepSeconds);
+    if (stepsToAdvance >= 1) {
+      lastFrameTime += (stepsToAdvance * stepSeconds * 1000) / speed;
+      if (frameIndex + stepsToAdvance >= steps.length - 1) {
+        setFrame(steps.length - 1);
+        playing = false;
+        playPauseBtn.textContent = "▶";
+      } else {
+        setFrame(frameIndex + stepsToAdvance);
+      }
     }
   }
   requestAnimationFrame(tick);
@@ -410,9 +422,10 @@ requestAnimationFrame(tick);
 
 playPauseBtn.addEventListener("click", () => {
   playing = !playing;
+  if (playing) lastFrameTime = 0;
   playPauseBtn.textContent = playing ? "⏸" : "▶";
 });
-scrub.addEventListener("input", () => setFrame(Number(scrub.value)));
+scrub.addEventListener("input", () => { lastFrameTime = 0; setFrame(Number(scrub.value)); });
 
 async function selectRecording(path) {
   setStatus("Loading replay…");
