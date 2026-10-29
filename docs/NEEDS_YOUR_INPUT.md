@@ -25,11 +25,17 @@ There's now a second tab, **Live Training**, directly answering "is this a model
 Pick a demand profile and a timestep budget (20,000 is a reasonable few-minute demo; the
 PPO policy used for the dashboard's existing recording was trained on ~160,000), hit
 **Start Training**, and watch the same 3D view update live from a real running SUMO
-simulation while a reward chart fills in alongside it. You can switch to the Replay tab
-and back without losing the run — it reconnects to whatever's still training. Stop early
-any time; either way, the trained model is saved to `training/models/live_<timestamp>.zip`
-when it finishes. Needs the `websockets` package, which got added as a dev dependency for
-testing this (see item 12 below) — already in `uv.lock`, nothing extra to install.
+simulation while two charts fill in alongside it: the RL reward curve, and a second,
+plainer **efficiency** chart (average seconds a car waits at a red light, lower is
+better) with a live stats strip above it (cars on road / current demand level / avg
+wait). Traffic also **ramps up as training progresses** — it starts at 20% of the
+profile's normal volume and climbs to 100% in four steps, so a client watching sees the
+model handle progressively harder conditions rather than being thrown full rush-hour
+demand immediately. You can switch to the Replay tab and back without losing the run —
+it reconnects to whatever's still training. Stop early any time; either way, the trained
+model is saved to `training/models/live_<timestamp>.zip` when it finishes. Needs the
+`websockets` package, which got added as a dev dependency for testing this (see item 12
+below) — already in `uv.lock`, nothing extra to install.
 
 ## Worth a real look
 
@@ -139,6 +145,23 @@ testing this (see item 12 below) — already in `uv.lock`, nothing extra to inst
     recording, it'd need a much longer `total_timesteps` budget during the live run, not
     just more episodes at the current fast-update pace.
 
+14. **How the traffic curriculum actually ramps demand, and a judgment call worth
+    knowing about.** Rather than re-running the demand generator (randomTrips +
+    duarouter) at each stage — slow, and would need the Midtown-East-specific
+    edge-classification machinery — each lower stage is the SAME real route file with a
+    deterministic fraction of its vehicles kept (a rate accumulator, not just "the first
+    20%", so the kept vehicles are spread across the whole time window). Stage switches
+    happen at episode boundaries (determined by training progress at that moment), so
+    with a short timestep budget the run may never advance past the first stage or two —
+    a 30,000-timestep off_peak run reached 100% demand around timestep 28,000 in my test,
+    so for a demo where you want to show the *full* ramp, lean toward 20,000–40,000+
+    timesteps rather than a very quick one. One side effect worth knowing: because
+    traffic volume is deliberately changing under the policy's feet, the efficiency chart
+    (item above) can show real upward jumps right at a stage boundary even while the
+    policy is genuinely improving — that's the curriculum working as intended, not
+    regression, but it's a nuance worth explaining out loud in a live demo so a client
+    doesn't read a jump as the model getting worse.
+
 ## Smaller things, fine as defaults but flagged
 
 8. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly
@@ -209,7 +232,7 @@ testing this (see item 12 below) — already in `uv.lock`, nothing extra to inst
   real triangle-winding bug), too-slow playback (a real speed-calculation issue), per-lane
   detail/vehicle trails/signal-connector lines, and the gridlock root-cause investigation
   that led to the demand fix (item 1). Extended beyond the original spec with a **Live
-  Training** tab (items 12-13 above) — watch a PPO policy actually train in real time
+  Training** tab (items 12-14 above) — watch a PPO policy actually train in real time
   against a live SUMO simulation, for consulting demos specifically. Still open: whether
   you want a React/r3f rewrite of the whole frontend.
 - **M7 (portfolio polish):** not started. `docs/NEEDS_YOUR_INPUT.md` (this file) and
@@ -218,4 +241,4 @@ testing this (see item 12 below) — already in `uv.lock`, nothing extra to inst
 
 All work is committed to git (`git log` has the full history with detailed commit messages
 covering what changed and why for each milestone). Nothing is left uncommitted or in a broken
-state — `uv run pytest tests/ -m ""` passes in full (86 tests) as of the last commit.
+state — `uv run pytest tests/ -m ""` passes in full (89 tests) as of the last commit.
