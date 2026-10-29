@@ -151,8 +151,8 @@ function roadRibbon(points2d, halfWidth) {
     const nx = (-dz / length) * halfWidth;
     const nz = (dx / length) * halfWidth;
     const [x, z] = points2d[i];
-    left.push(x + nx, 0, z + nz);
-    right.push(x - nx, 0, z - nz);
+    left.push(x + nx, 0.05, z + nz);
+    right.push(x - nx, 0.05, z - nz);
   }
   const vertices = [];
   for (let i = 0; i < points2d.length - 1; i++) {
@@ -208,7 +208,7 @@ function buildNetwork(network) {
     const color = AVENUE_NAMES.has(edge.name)
       ? AVENUE_COLOR : edge.name ? CROSS_STREET_COLOR : UNNAMED_COLOR;
     const geometry = roadRibbon(points, Math.max(edge.lanes, 1) * LANE_WIDTH * 0.5);
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color }));
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
     roadGroup.add(mesh);
     if (edge.name) {
       const mid = points[Math.floor(points.length / 2)];
