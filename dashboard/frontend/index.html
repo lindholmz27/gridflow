@@ -128,12 +128,69 @@ const roadGroup = new THREE.Group();
 scene.add(roadGroup);
 const tlsGroup = new THREE.Group();
 scene.add(tlsGroup);
+const labelGroup = new THREE.Group();
+scene.add(labelGroup);
 
 let center = { x: 0, y: 0 };
+
+const LANE_WIDTH = 3.2;
+const AVENUE_COLOR = 0x4a5d73;
+const CROSS_STREET_COLOR = 0x33404e;
+const UNNAMED_COLOR = 0x262f39;
+const AVENUE_NAMES = new Set(["Madison Avenue", "Park Avenue", "Lexington Avenue", "3rd Avenue"]);
+
+function roadRibbon(points2d, halfWidth) {
+  const left = [];
+  const right = [];
+  for (let i = 0; i < points2d.length; i++) {
+    const prev = points2d[Math.max(i - 1, 0)];
+    const next = points2d[Math.min(i + 1, points2d.length - 1)];
+    const dx = next[0] - prev[0];
+    const dz = next[1] - prev[1];
+    const length = Math.hypot(dx, dz) || 1;
+    const nx = (-dz / length) * halfWidth;
+    const nz = (dx / length) * halfWidth;
+    const [x, z] = points2d[i];
+    left.push(x + nx, 0, z + nz);
+    right.push(x - nx, 0, z - nz);
+  }
+  const vertices = [];
+  for (let i = 0; i < points2d.length - 1; i++) {
+    const l0 = [left[i * 3], left[i * 3 + 1], left[i * 3 + 2]];
+    const r0 = [right[i * 3], right[i * 3 + 1], right[i * 3 + 2]];
+    const l1 = [left[(i + 1) * 3], left[(i + 1) * 3 + 1], left[(i + 1) * 3 + 2]];
+    const r1 = [right[(i + 1) * 3], right[(i + 1) * 3 + 1], right[(i + 1) * 3 + 2]];
+    vertices.push(...l0, ...r0, ...l1, ...l1, ...r0, ...r1);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function makeLabelSprite(text) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 96;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "rgba(11,15,20,0.75)";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.font = "bold 44px -apple-system, sans-serif";
+  ctx.fillStyle = "#e6edf3";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  const material = new THREE.SpriteMaterial({ map: texture, depthWrite: false, transparent: true });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(44, 44 * (canvas.height / canvas.width), 1);
+  return sprite;
+}
 
 function buildNetwork(network) {
   roadGroup.clear();
   tlsGroup.clear();
+  labelGroup.clear();
   const [xmin, ymin, xmax, ymax] = network.bounds;
   center = { x: (xmin + xmax) / 2, y: (ymin + ymax) / 2 };
 
@@ -144,25 +201,58 @@ function buildNetwork(network) {
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
 
-  const roadMaterial = new THREE.LineBasicMaterial({ color: 0x3a4a5c });
+  const byName = new Map();
   for (const edge of network.edges) {
-    const points = edge.shape.map((p) => new THREE.Vector3(p[0] - center.x, 0.1, p[1] - center.y));
+    const points = edge.shape.map((p) => [p[0] - center.x, p[1] - center.y]);
     if (points.length < 2) continue;
-    const geometry = new THREE.BufferGeometry().setFromPoints(points);
-    roadGroup.add(new THREE.Line(geometry, roadMaterial));
+    const color = AVENUE_NAMES.has(edge.name)
+      ? AVENUE_COLOR : edge.name ? CROSS_STREET_COLOR : UNNAMED_COLOR;
+    const geometry = roadRibbon(points, Math.max(edge.lanes, 1) * LANE_WIDTH * 0.5);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color }));
+    roadGroup.add(mesh);
+    if (edge.name) {
+      const mid = points[Math.floor(points.length / 2)];
+      if (!byName.has(edge.name)) byName.set(edge.name, []);
+      byName.get(edge.name).push(mid);
+    }
   }
 
-  const tlsGeometry = new THREE.SphereGeometry(3, 12, 12);
+  for (const [name, points] of byName) {
+    const cx = points.reduce((s, p) => s + p[0], 0) / points.length;
+    const cz = points.reduce((s, p) => s + p[1], 0) / points.length;
+    const sprite = makeLabelSprite(name);
+    sprite.position.set(cx, 14, cz);
+    labelGroup.add(sprite);
+  }
+
+  const poleGeometry = new THREE.CylinderGeometry(0.4, 0.4, 7, 6);
+  const bulbGeometry = new THREE.SphereGeometry(2.2, 12, 12);
+  const haloGeometry = new THREE.SphereGeometry(4.5, 12, 12);
   for (const tls of network.tls) {
-    const mesh = new THREE.Mesh(tlsGeometry, new THREE.MeshBasicMaterial({ color: 0x555555 }));
-    mesh.position.set(tls.x - center.x, 3, tls.y - center.y);
-    mesh.userData.tlsId = tls.id;
-    tlsGroup.add(mesh);
+    const group = new THREE.Group();
+    group.position.set(tls.x - center.x, 0, tls.y - center.y);
+    const pole = new THREE.Mesh(poleGeometry, new THREE.MeshBasicMaterial({ color: 0x1b232c }));
+    pole.position.y = 3.5;
+    group.add(pole);
+    const bulb = new THREE.Mesh(bulbGeometry, new THREE.MeshBasicMaterial({ color: 0x555555 }));
+    bulb.position.y = 8;
+    const halo = new THREE.Mesh(
+      haloGeometry,
+      new THREE.MeshBasicMaterial({ color: 0x555555, transparent: true, opacity: 0.25 }),
+    );
+    halo.position.y = 8;
+    group.userData.bulb = bulb;
+    group.userData.halo = halo;
+    group.userData.tlsId = tls.id;
+    group.add(bulb, halo);
+    tlsGroup.add(group);
   }
 
   const span = Math.max(xmax - xmin, ymax - ymin);
-  camera.position.set(0, span * 0.8, span * 0.65);
+  camera.position.set(0, span * 1.1, span * 0.55);
   controls.target.set(0, 0, 0);
+  controls.minDistance = span * 0.1;
+  controls.maxDistance = span * 2.5;
   controls.update();
 }
 
@@ -192,11 +282,13 @@ function renderStep(step) {
   for (let i = vehicles.length; i < vehiclePool.length; i++) vehiclePool[i].visible = false;
 
   const signalById = new Map(step.signals);
-  for (const mesh of tlsGroup.children) {
-    const state = signalById.get(mesh.userData.tlsId) || "";
+  for (const group of tlsGroup.children) {
+    const state = signalById.get(group.userData.tlsId) || "";
     const green = state.includes("G") || state.includes("g");
     const yellow = state.includes("y");
-    mesh.material.color.setHex(green ? 0x4ade80 : yellow ? 0xfbbf24 : 0xf87171);
+    const color = green ? 0x4ade80 : yellow ? 0xfbbf24 : 0xf87171;
+    group.userData.bulb.material.color.setHex(color);
+    group.userData.halo.material.color.setHex(color);
   }
 
   metricTime.textContent = `${step.t.toFixed(0)}s`;

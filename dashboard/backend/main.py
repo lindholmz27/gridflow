@@ -71,6 +71,8 @@ class ResultInfo(BaseModel):
 
 class EdgeShape(BaseModel):
     id: str
+    name: str
+    lanes: int
     shape: list[tuple[float, float]]
 
 
@@ -110,7 +112,10 @@ def get_network(name: str) -> NetworkInfo:
     scenario = load_scenario(path)
     net = _sumolib().net.readNet(str(scenario.network))
     edges = [
-        EdgeShape(id=edge.getID(), shape=[(float(x), float(y)) for x, y in edge.getShape()])
+        EdgeShape(
+            id=edge.getID(), name=edge.getName(), lanes=edge.getLaneNumber(),
+            shape=[(float(x), float(y)) for x, y in edge.getShape()],
+        )
         for edge in net.getEdges()
     ]
     tls: list[TlsPosition] = []

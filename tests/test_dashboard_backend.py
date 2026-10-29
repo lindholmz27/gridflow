@@ -94,9 +94,12 @@ def test_network(server: _LiveServer) -> None:
     assert len(network["bounds"]) == 4
     for edge in network["edges"]:
         assert edge["id"]
+        assert edge["lanes"] >= 1
         assert len(edge["shape"]) >= 2
         for point in edge["shape"]:
             assert len(point) == 2
+    named = {e["name"] for e in network["edges"] if e["name"]}
+    assert "Park Avenue" in named
     assert len(network["tls"]) == 13
     xmin, ymin, xmax, ymax = network["bounds"]
     for tls in network["tls"]:

@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<!-- generated on 2026-10-29T10:12:58.898416-05:00 by Eclipse SUMO duarouter 1.28.0
+<!-- generated on 2026-10-29T10:27:06.434064-05:00 by Eclipse SUMO duarouter 1.28.0
 <duarouterConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/duarouterConfiguration.xsd">
 
     <input>
         <net-file value="/Users/zach/Desktop/Granite State Software/Portfolio/GridFlow/scenarios/midtown_east/network/net.net.xml"/>
-        <route-files value="/var/folders/8n/j8w_1tvn1753jzj80hzn6mwh0000gn/T/gridflow-demand-nd8032jk/trips.xml"/>
+        <route-files value="/var/folders/8n/j8w_1tvn1753jzj80hzn6mwh0000gn/T/gridflow-demand-oflm9bfa/trips.xml"/>
     </input>
 
     <output>
-        <output-file value="/var/folders/8n/j8w_1tvn1753jzj80hzn6mwh0000gn/T/gridflow-demand-nd8032jk/routes.rou.xml"/>
+        <output-file value="/var/folders/8n/j8w_1tvn1753jzj80hzn6mwh0000gn/T/gridflow-demand-oflm9bfa/routes.rou.xml"/>
     </output>
 
     <report>
