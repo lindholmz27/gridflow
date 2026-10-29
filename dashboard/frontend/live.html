@@ -20,7 +20,9 @@
   "react-dom":"https://esm.sh/react-dom@18.3.1?external=react",
   "three":"https://esm.sh/three@0.169.0",
   "@react-three/fiber":"https://esm.sh/@react-three/fiber@8.17.10?external=react,react-dom,three",
-  "@react-three/drei":"https://esm.sh/@react-three/drei@9.114.3?external=react,react-dom,three,@react-three/fiber"
+  "@react-three/drei":"https://esm.sh/@react-three/drei@9.114.3?external=react,react-dom,three,@react-three/fiber",
+  "@react-three/postprocessing":"https://esm.sh/@react-three/postprocessing@2.16.3?external=react,react-dom,three,@react-three/fiber,postprocessing",
+  "postprocessing":"https://esm.sh/postprocessing@6.36.4?external=three"
 }}
 </script>
 <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
@@ -34,6 +36,7 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Canvas, useThree} from '@react-three/fiber';
 import {OrbitControls} from '@react-three/drei';
+import {Bloom, EffectComposer} from '@react-three/postprocessing';
 import * as THREE from 'three';
 
 const COLORS = {moving:'#4ade80', slowing:'#fbbf24', stopped:'#f87171'};
@@ -93,11 +96,95 @@ function ribbon(shape, width, center) {
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
   geometry.computeVertexNormals(); return geometry;
 }
-function Network({network,center}) {
+function seeded(x,z,salt=0) {
+  let n = Math.imul(Math.round(x*10),374761393) ^ Math.imul(Math.round(z*10),668265263) ^ salt;
+  n = Math.imul(n ^ (n >>> 13),1274126177);
+  return ((n ^ (n >>> 16)) >>> 0)/4294967296;
+}
+function CityInstances({items,windows=false}) {
+  const ref = useRef();
+  useEffect(() => {
+    const dummy = new THREE.Object3D(), color = new THREE.Color();
+    items.forEach((item,i) => {
+      dummy.position.set(...item.position);dummy.rotation.set(0,item.angle || 0,0);dummy.scale.set(...item.scale);dummy.updateMatrix();
+      ref.current.setMatrixAt(i,dummy.matrix);
+      ref.current.setColorAt(i,color.set(item.color));
+    });
+    ref.current.instanceMatrix.needsUpdate = true;
+    if(ref.current.instanceColor) ref.current.instanceColor.needsUpdate = true;
+    ref.current.computeBoundingSphere();
+  },[items]);
+  return <instancedMesh ref={ref} args={[null,null,items.length]}>
+    <boxGeometry args={[1,1,1]}/>
+    {windows ? <meshBasicMaterial toneMapped={false}/> : <meshStandardMaterial roughness={.9} metalness={.08}/>}
+  </instancedMesh>;
+}
+const Network = React.memo(function Network({network,center}) {
   const roads = useMemo(() => network.edges.flatMap(edge => edge.lanes.filter(l => l.shape.length>1).map(lane => ({
     id:lane.id, geometry:ribbon(lane.shape,lane.width,center),
     color:AVENUES.has(edge.name)?'#4a5d73':edge.name?'#33404e':'#262f39'
   }))),[network,center]);
+  const details = useMemo(() => {
+    const segments = [], markings = [], curbs = [], buildings = [], windows = [];
+    const box = (list,x,z,y,w,h,d,angle,color) => list.push({position:[x-center[0],y,z-center[1]],scale:[w,h,d],angle,color});
+    for(const edge of network.edges) {
+      const lanes = edge.lanes.filter(l => l.shape.length>1);
+      lanes.forEach((lane,laneIndex) => {
+        for(let i=1;i<lane.shape.length;i++) {
+          const [ax,az] = lane.shape[i-1], [bx,bz] = lane.shape[i];
+          const length = Math.hypot(bx-ax,bz-az);
+          if(length<.01) continue;
+          const dx = (bx-ax)/length, dz = (bz-az)/length, nx = -dz, nz = dx, angle = -Math.atan2(dz,dx);
+          segments.push({ax,az,bx,bz,length,width:lane.width,dx,dz,nx,nz,angle,outer:laneIndex===0 || laneIndex===lanes.length-1});
+          for(const side of [-1,1]) {
+            const outer = side===-1 ? laneIndex===0 : laneIndex===lanes.length-1;
+            const offset = side*lane.width*.43;
+            if(outer) {
+              box(markings,(ax+bx)/2+nx*offset,(az+bz)/2+nz*offset,.09,length,.025,.16,angle,'#91a2ad');
+              box(curbs,(ax+bx)/2+nx*(offset+side*.5),(az+bz)/2+nz*(offset+side*.5),.22,length,.34,.65,angle,'#52616c');
+            } else if(side===1) {
+              for(let t=3;t<length-2;t+=9) {
+                const dash = Math.min(3,length-2-t);
+                box(markings,ax+dx*(t+dash/2)+nx*offset,az+dz*(t+dash/2)+nz*offset,.1,dash,.025,.18,angle,'#adac93');
+              }
+            }
+          }
+        }
+      });
+    }
+    const clearance = (x,z,r) => segments.every(seg => {
+      const t = Math.max(0,Math.min(seg.length,(x-seg.ax)*seg.dx+(z-seg.az)*seg.dz));
+      return Math.hypot(x-seg.ax-seg.dx*t,z-seg.az-seg.dz*t)>r+seg.width/2+3;
+    });
+    for(const seg of segments.filter(s => s.outer && s.length>28)) {
+      for(let t=18;t<seg.length-14;t+=32) for(const side of [-1,1]) {
+        const x0 = seg.ax+seg.dx*t, z0 = seg.az+seg.dz*t;
+        const w = 14+seeded(x0,z0,11)*8, d = 12+seeded(x0,z0,23)*8, radius = Math.hypot(w,d)/2;
+        const offset = seg.width/2+radius+7;
+        const x = x0+seg.nx*side*offset, z = z0+seg.nz*side*offset;
+        if(!clearance(x,z,radius) || buildings.some(b => Math.hypot(x-center[0]-b.position[0],z-center[1]-b.position[2])<radius+b.radius+4)) continue;
+        const h = 12+Math.pow(seeded(x,z,37),1.6)*54;
+        const color = new THREE.Color().setHSL(.57+seeded(x,z,41)*.05,.12,.19+seeded(x,z,53)*.12);
+        box(buildings,x,z,h/2,w,h,d,seg.angle,color);buildings.at(-1).radius = radius;
+        for(let floor=6;floor<h-2;floor+=7) {
+          if(seeded(x,z,Math.round(floor)*79)<.45) continue;
+          const localX = (seeded(x,z,Math.round(floor)*97)-.5)*w*.65;
+          box(windows,x+seg.dx*localX-seg.nx*(d/2+.06),z+seg.dz*localX-seg.nz*(d/2+.06),floor,1.2,.65,.12,seg.angle,'#b5a17c');
+        }
+      }
+    }
+    const crossings = new Set();
+    for(const tls of network.tls) for(const seg of segments) {
+      for(const [x,z,sign] of [[seg.ax,seg.az,1],[seg.bx,seg.bz,-1]]) {
+        if(Math.hypot(x-tls.x,z-tls.y)>30) continue;
+        const key = `${Math.round(x/2)},${Math.round(z/2)},${Math.round(seg.angle*10)}`;
+        if(crossings.has(key)) continue;
+        crossings.add(key);
+        for(let t=1;t<5;t+=1.4) box(markings,x+seg.dx*t*sign,z+seg.dz*t*sign,.12,.65,.025,seg.width*.78,seg.angle,'#bbc1bd');
+      }
+    }
+    return {markings,curbs,buildings,windows};
+  },[network,center]);
   const labels = useMemo(() => {
     const byName = new Map();
     for(const edge of network.edges) {
@@ -114,9 +201,9 @@ function Network({network,center}) {
   useEffect(() => () => roads.forEach(r => r.geometry.dispose()),[roads]);
   return <group>{roads.map(road => <mesh key={road.id} geometry={road.geometry}>
     {/* SUMO lane winding varies; both faces must remain visible from the orbit camera. */}
-    <meshBasicMaterial color={road.color} side={THREE.DoubleSide}/>
-  </mesh>)}{labels.map(label => <StreetLabel key={label.name} {...label}/>)}</group>;
-}
+    <meshStandardMaterial color={road.color} roughness={.96} side={THREE.DoubleSide}/>
+  </mesh>)}<CityInstances items={details.curbs}/><CityInstances items={details.markings}/><CityInstances items={details.buildings}/><CityInstances items={details.windows} windows/>{labels.map(label => <StreetLabel key={label.name} {...label}/>)}</group>;
+});
 function StreetLabel({name,position}) {
   const texture = useMemo(() => {
     const canvas = document.createElement('canvas');canvas.width = 512;canvas.height = 96;
@@ -131,7 +218,7 @@ function StreetLabel({name,position}) {
 }
 function CameraRig({span}) {
   const {camera} = useThree();
-  useEffect(() => {camera.position.set(0,span*1.1,span*.55);camera.lookAt(0,0,0);camera.updateProjectionMatrix();},[camera,span]);
+  useEffect(() => {camera.position.set(0,span*.72,span*.92);camera.lookAt(0,0,0);camera.updateProjectionMatrix();},[camera,span]);
   return <OrbitControls makeDefault enableDamping minDistance={span*.1} maxDistance={span*2.5} target={[0,0,0]}/>;
 }
 function Vehicle({vehicle,center,resetKey}) {
@@ -147,16 +234,20 @@ function Vehicle({vehicle,center,resetKey}) {
     return () => geometry.dispose();
   },[vehicle,center,resetKey]);
   return <group>
-    <mesh position={[x-center[0],1,y-center[1]]} rotation={[0,-angle*Math.PI/180,0]}><boxGeometry args={[4,2,2]}/><meshBasicMaterial color={color}/></mesh>
+    <mesh position={[x-center[0],1,y-center[1]]} rotation={[0,-angle*Math.PI/180,0]}><boxGeometry args={[4,2,2]}/><meshBasicMaterial color={color} toneMapped={false}/></mesh>
     <line ref={line}><bufferGeometry/><lineBasicMaterial color={color} transparent opacity={.45}/></line>
   </group>;
 }
 function Signal({tls,state,center}) {
-  const color = state == null ? '#555555' : /[Gg]/.test(state)?COLORS.moving:/[yY]/.test(state)?COLORS.slowing:COLORS.stopped;
+  const active = state == null ? -1 : /[Gg]/.test(state)?2:/[yY]/.test(state)?1:/[rR]/.test(state)?0:-1;
+  const colors = [COLORS.stopped,COLORS.slowing,COLORS.moving];
   return <group position={[tls.x-center[0],0,tls.y-center[1]]}>
-    <mesh position={[0,3.5,0]}><cylinderGeometry args={[.4,.4,7,6]}/><meshBasicMaterial color="#1b232c"/></mesh>
-    <mesh position={[0,8,0]}><sphereGeometry args={[2.2,12,12]}/><meshBasicMaterial color={color}/></mesh>
-    <mesh position={[0,8,0]}><sphereGeometry args={[4.5,12,12]}/><meshBasicMaterial color={color} transparent opacity={.25} depthWrite={false}/></mesh>
+    <mesh position={[0,4,0]}><cylinderGeometry args={[.3,.4,8,8]}/><meshStandardMaterial color="#536170" roughness={.7}/></mesh>
+    <mesh position={[0,9,0]}><boxGeometry args={[3.4,8,2.5]}/><meshStandardMaterial color="#141c25" roughness={.8}/></mesh>
+    {colors.map((color,i) => <group key={color} position={[0,11.4-i*2.4,1.35]}>
+      <mesh><sphereGeometry args={[.95,12,8]}/><meshBasicMaterial color={active===i?color:'#29313a'} toneMapped={false}/></mesh>
+      {active===i && <mesh><sphereGeometry args={[1.65,12,8]}/><meshBasicMaterial color={color} transparent opacity={.16} depthWrite={false} toneMapped={false}/></mesh>}
+    </group>)}
   </group>;
 }
 function SceneContent({network,frame,resetKey}) {
@@ -175,7 +266,11 @@ function SceneContent({network,frame,resetKey}) {
   useEffect(() => () => connectors.dispose(),[connectors]);
   return <>
     <CameraRig span={span}/>
-    <mesh rotation={[-Math.PI/2,0,0]}><planeGeometry args={[(network.bounds[2]-network.bounds[0])*1.6,(network.bounds[3]-network.bounds[1])*1.6]}/><meshBasicMaterial color="#0d1319"/></mesh>
+    <fog attach="fog" args={['#0b0f14',span*1.15,span*3.2]}/>
+    <ambientLight color="#a9c4ed" intensity={.65}/>
+    <directionalLight color="#ffd0a0" intensity={2.1} position={[-span*.6,span*.38,span*.3]}/>
+    <EffectComposer multisampling={0}><Bloom intensity={.3} luminanceThreshold={.18} luminanceSmoothing={.12} mipmapBlur/></EffectComposer>
+    <mesh rotation={[-Math.PI/2,0,0]}><planeGeometry args={[(network.bounds[2]-network.bounds[0])*1.6,(network.bounds[3]-network.bounds[1])*1.6]}/><meshStandardMaterial color="#17212b" roughness={1}/></mesh>
     <Network network={network} center={center}/>
     {(frame?.vehicles || []).map(v => <Vehicle key={v[0]} vehicle={v} center={center} resetKey={resetKey}/>)}
     {network.tls.map(tls => <Signal key={tls.id} tls={tls} state={signals.get(tls.id)} center={center}/>)}
