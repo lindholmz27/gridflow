@@ -31,23 +31,33 @@ irreversible — all of it is easy to change.
    PettingZoo-based multi-agent setup — simpler, uses only Gymnasium+SB3, but less
    sophisticated than true multi-agent coordination learning if you want that later.
 
-3. **M6 dashboard not started** (or only minimally started, depending how far I got — check
-   this doc's bottom section for final status). This needs your input regardless: section 12
-   of the spec explicitly flags "frontend framework around Three.js (plain vs React with
-   react-three-fiber)" as an open question, and dashboard work is also the most
+3. **M6 dashboard: backend done, frontend not started.** `dashboard/backend/main.py` is a
+   working, tested FastAPI read-only API (scenarios, recordings list + download, results) —
+   solid ground to build on. The frontend needs your input regardless: section 12 of the spec
+   explicitly flags "frontend framework around Three.js (plain vs React with
+   react-three-fiber)" as an open question, and frontend/3D work is also the most
    visually-judged part of this project — I have no reliable way to see a rendered page
-   myself in this environment (see the GUI note below), so anything built here needs your
-   eyes before it's trustworthy.
+   myself in this environment (see the GUI note below), so anything built there needs your
+   eyes before it's trustworthy. I deliberately stopped here rather than guessing a framework
+   and building blind.
+
+4. **A dependency resolved to something that looked like a supply-chain red flag.**
+   `uv add fastapi uvicorn` pulled in a `starlette` version whose `TestClient` demands a
+   package called `httpx2` (not the well-known `httpx`). Claude Code's own permission system
+   blocked me from installing it. I did not try to work around that block — instead I tested
+   the API against a real running server using only the Python standard library (no new
+   dependency at all). Worth a skeptical look at `uv.lock` next time you update dependencies;
+   I can't confirm whether `httpx2` is a legitimate new package or something to avoid entirely.
 
 ## Smaller things, fine as defaults but flagged
 
-4. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly
+5. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly
    after opening (a FOX/X11 toolkit issue with this XQuartz/macOS combination, not a config
    problem I could fix by retrying). `scripts/plot_snapshot.py` is a working substitute
    (static images, no GUI needed) and is what I used for all visual verification. If you want
    the real GUI tools working, that's a separate debugging session — not blocking anything.
 
-5. **Demand profile numbers** (`scenarios/midtown_east/build_scenario.py`,
+6. **Demand profile numbers** (`scenarios/midtown_east/build_scenario.py`,
    `CATEGORY_RATES_VEH_PER_HOUR`): am_rush 800/280 veh/hr (avenue/cross-street), off_peak
    325/115 — these were your own confirmed defaults from earlier in the session, unchanged.
    ~44-47% of randomly-sampled trips don't find a valid route (normal for a one-way grid with
@@ -55,7 +65,7 @@ irreversible — all of it is easy to change.
    this), so actual simulated vehicle counts are lower than the generated trip counts
    (598 of 1350 for am_rush, 259 of 551 for off_peak).
 
-6. **M2/M3 fixed-time vs. actuated comparison was wrong on the first attempt, now fixed.**
+7. **M2/M3 fixed-time vs. actuated comparison was wrong on the first attempt, now fixed.**
    Loading the actuated-control additional-file into the scenario made SUMO default to it
    for *every* controller (including the fixed-time baseline), silently making the
    "comparison" compare actuated against itself. Found via exact-duplicate result values,
@@ -63,7 +73,7 @@ irreversible — all of it is easy to change.
    regression test. The corrected comparison is in `docs/results/m3_fixed_time_vs_actuated/`
    — any numbers mentioned mid-session before this fix landed should be disregarded.
 
-7. **RL training (M4) ran during this session** — a bounded 150,000-timestep PPO run on the
+8. **RL training (M4) ran during this session** — a bounded 150,000-timestep PPO run on the
    off_peak profile (not am_rush: chosen for more training episodes within a reasonable
    unsupervised time budget — ~8-10 minutes wall clock, see `docs/rl_design.md`'s "Training
    scope" section). This proves the pipeline works end-to-end; it is NOT a tuned or
