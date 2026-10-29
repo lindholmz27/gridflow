@@ -8,9 +8,9 @@ irreversible — all of it is easy to change.
 ## Worth a real look
 
 1. **Fixed-time baseline may lack signal coordination, not just be "busy."** Real benchmark
-   numbers (`docs/results/m3_fixed_time_vs_actuated/`) show ~9-11 stops per vehicle for trips
+   numbers (`docs/results/m3_fixed_time_vs_actuated/`) show ~7.7-9.2 stops per vehicle for trips
    that are mostly a few blocks long, and this barely improves even at off-peak demand (60%
-   less volume only dropped stops ~1.5). Individual signal cycles look reasonable (90s, ~43%
+   less volume only dropped stops a little). Individual signal cycles look reasonable (90s, ~43%
    split) when inspected directly, so this looks like a lack of *progression/coordination*
    along the Park Ave corridor, not locally broken timing. I did NOT attempt to fix this
    (computing real signal-offset coordination is a substantial traffic-engineering task, and
@@ -18,6 +18,10 @@ irreversible — all of it is easy to change.
    one gives the eventual RL controller more visible room to show improvement — those pull in
    different directions for what story you want the portfolio piece to tell). See
    `docs/network_import.md` and the M3 results for the full picture.
+
+   The actuated controller (M3, built this session) does show a modest, believable improvement
+   over fixed-time — about 5-6% lower travel/waiting time on am_rush, mostly within noise on
+   off_peak — consistent with "coordination, not per-signal tuning, is the bigger gap."
 
 2. **RL design choices** (`docs/rl_design.md`) — observation encoding, reward function
    (`-waiting time`, PROJECT_SPEC's own suggestion), action space (padded/clipped for
@@ -56,9 +60,17 @@ irreversible — all of it is easy to change.
    for *every* controller (including the fixed-time baseline), silently making the
    "comparison" compare actuated against itself. Found via exact-duplicate result values,
    fixed in `controllers/fixed_time.py` (now explicitly selects the static program), with a
-   regression test. Worth knowing about since it means any benchmark numbers you saw
-   mentioned mid-session before this point should be disregarded in favor of what's in
-   `docs/results/` now.
+   regression test. The corrected comparison is in `docs/results/m3_fixed_time_vs_actuated/`
+   — any numbers mentioned mid-session before this fix landed should be disregarded.
+
+7. **RL training (M4) ran during this session** — a bounded 150,000-timestep PPO run on the
+   off_peak profile (not am_rush: chosen for more training episodes within a reasonable
+   unsupervised time budget — ~8-10 minutes wall clock, see `docs/rl_design.md`'s "Training
+   scope" section). This proves the pipeline works end-to-end; it is NOT a tuned or
+   exhaustively-trained policy. Model saved to `training/models/ppo_off_peak.zip`. Final
+   comparison numbers (if I got to running them before you're back) are in `docs/results/`
+   under an `m4_` prefix — if that directory isn't there, the comparison step didn't finish
+   in time and `training/train.py` can be re-run or the saved model loaded directly.
 
 ## Bugs found and fixed along the way (no decision needed, just FYI)
 
