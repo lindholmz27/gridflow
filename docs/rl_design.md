@@ -88,3 +88,35 @@ modest number of timesteps — see `training/train.py`'s default) to prove the f
 end-to-end and produce a real, comparable result, not to find a maximally-tuned policy. Scaling up
 training length/hyperparameters is a natural follow-up once the owner confirms the design choices
 above are the ones they want.
+
+## Curriculum (v2): mastery-gated, not time-gated
+
+The v1 run trained at the profile's full demand level from step one and lost to both baselines
+(`docs/results/m4_rl_vs_baselines_off_peak/`). The owner's own suggestion for improving this: hold
+demand at a constant, easier level until the policy has actually learned to control it well, then
+raise demand — rather than a fixed training-length schedule.
+
+This is implemented in `training/curriculum.py`'s `MasteryTracker` + `MasteryCurriculumVecEnv`,
+used by `training/train.py` (on by default, `--no-curriculum` to disable). Demand starts at 20% of
+the profile's full rate (five stages: 20/40/60/80/100%, same thinned-route-file mechanism as the
+dashboard's live training feature) and advances once `--curriculum-min-episodes` episodes have run
+at the current stage *and* `--curriculum-patience` episodes have passed without a new best episode
+reward — i.e. the reward has plateaued at this demand level, not "a fixed amount of time has
+passed."
+
+This is a genuinely different mechanism from the live-training dashboard's curriculum
+(`dashboard/backend/training_stream.py`'s `_CurriculumVecEnv`), which advances on a *time* schedule
+instead — deliberately, since a live consulting demo needs a predictable runtime ("you'll see full
+demand within N minutes"), which a plateau-detection rule can't promise. Offline training has no
+such constraint, so performance-gating is the more principled choice here. The two share the
+route-file-thinning and stage-building code (`training/curriculum.py`) but have independent,
+differently-triggered VecEnv subclasses rather than one general-purpose abstraction — each
+advancement rule is simple on its own; a shared base class to unify two three-line `reset()`
+overrides wasn't worth the indirection.
+
+A real bug worth recording: the first implementation never wrapped the training env in SB3's
+`VecMonitor`, which is what actually tags each step's `info` dict with `"episode"` when one
+finishes. Without it, the curriculum callback never saw a completed episode and silently never
+advanced past the first (20%) stage, no matter how long training ran — caught by a manual smoke
+test (`--curriculum-min-episodes 1 --curriculum-patience 1`, which should advance almost
+immediately) logging zero stage advances over 150s of training, rather than by code review alone.
