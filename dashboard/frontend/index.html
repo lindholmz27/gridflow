@@ -51,6 +51,19 @@
   #scrub { flex: 1; accent-color: var(--accent); }
   #status { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
     color: var(--muted); font-size: 14px; pointer-events: none; }
+  #mode-tabs { display: flex; gap: 4px; margin-right: 4px; }
+  #mode-tabs button { background: transparent; }
+  #mode-tabs button.active { background: #1b2735; border-color: var(--accent); color: var(--accent); }
+  #live-controls { display: flex; gap: 8px; align-items: center; }
+  #live-controls input[type="number"] {
+    background: #0e1419; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 8px; font-size: 13px; width: 90px;
+  }
+  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #f87171; display: inline-block; }
+  .live-dot.on { background: #4ade80; animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  #chart-panel { position: fixed; right: 14px; bottom: 76px; width: 340px; }
+  #chart-panel canvas { display: block; width: 100%; height: 110px; }
 </style>
 </head>
 <body>
@@ -58,8 +71,26 @@
 <div id="status">Loading…</div>
 <div id="ui">
   <div id="top-bar" class="panel">
-    <label for="recording-select">Recording</label>
-    <select id="recording-select"></select>
+    <div id="mode-tabs">
+      <button id="tab-replay" class="active">Replay</button>
+      <button id="tab-live">Live Training</button>
+    </div>
+    <div id="replay-controls">
+      <label for="recording-select">Recording</label>
+      <select id="recording-select"></select>
+    </div>
+    <div id="live-controls" style="display:none">
+      <span class="live-dot" id="live-dot"></span>
+      <label for="live-profile">Profile</label>
+      <select id="live-profile">
+        <option value="am_rush">am_rush</option>
+        <option value="off_peak" selected>off_peak</option>
+      </select>
+      <label for="live-timesteps">Timesteps</label>
+      <input type="number" id="live-timesteps" value="20000" min="100" step="1000" />
+      <button id="live-start">Start Training</button>
+      <button id="live-stop" disabled>Stop</button>
+    </div>
     <div id="legend">
       <span><span class="dot" style="background:#4ade80"></span>moving</span>
       <span><span class="dot" style="background:#fbbf24"></span>slowing</span>
@@ -68,7 +99,7 @@
     <div id="metrics">
       <div class="metric"><span class="label">SIM TIME</span><span class="value" id="metric-time">–</span></div>
       <div class="metric"><span class="label">VEHICLES</span><span class="value" id="metric-count">–</span></div>
-      <div class="metric"><span class="label">CONTROLLER</span><span class="value" id="metric-controller">–</span></div>
+      <div class="metric"><span class="label" id="metric-mode-label">CONTROLLER</span><span class="value" id="metric-controller">–</span></div>
     </div>
   </div>
   <div id="bottom-bar" class="panel">
@@ -82,6 +113,12 @@
       <option value="120">120x</option>
     </select>
   </div>
+</div>
+<div id="chart-panel" class="panel" style="display:none">
+  <div style="font-size:11px;color:var(--muted);margin-bottom:4px">
+    REWARD &mdash; <span style="color:#4ade80">step mean</span> / <span style="color:#60a5fa">episode mean</span>
+  </div>
+  <canvas id="reward-chart" width="680" height="220"></canvas>
 </div>
 
 <script type="importmap">
@@ -104,6 +141,18 @@ const speedSelect = document.getElementById("speed");
 const metricTime = document.getElementById("metric-time");
 const metricCount = document.getElementById("metric-count");
 const metricController = document.getElementById("metric-controller");
+const metricModeLabel = document.getElementById("metric-mode-label");
+const tabReplay = document.getElementById("tab-replay");
+const tabLive = document.getElementById("tab-live");
+const replayControls = document.getElementById("replay-controls");
+const liveControls = document.getElementById("live-controls");
+const liveDot = document.getElementById("live-dot");
+const liveProfileSelect = document.getElementById("live-profile");
+const liveTimestepsInput = document.getElementById("live-timesteps");
+const liveStartBtn = document.getElementById("live-start");
+const liveStopBtn = document.getElementById("live-stop");
+const chartPanel = document.getElementById("chart-panel");
+const rewardChart = document.getElementById("reward-chart");
 
 function setStatus(text) { statusEl.textContent = text; statusEl.style.display = text ? "block" : "none"; }
 
@@ -450,6 +499,171 @@ async function selectRecording(path) {
     setStatus(`Failed to load: ${err.message}`);
   }
 }
+
+// --- Live training ------------------------------------------------------
+let liveSocket = null;
+let liveNetworkScenario = null;
+const chartCtx = rewardChart.getContext("2d");
+const chartHistory = { steps: [], stepReward: [], episodeSteps: [], episodeReward: [] };
+
+function resetChart() {
+  chartHistory.steps = [];
+  chartHistory.stepReward = [];
+  chartHistory.episodeSteps = [];
+  chartHistory.episodeReward = [];
+  drawChart();
+}
+
+function drawChart() {
+  const w = rewardChart.width;
+  const h = rewardChart.height;
+  chartCtx.clearRect(0, 0, w, h);
+  chartCtx.fillStyle = "#0e1419";
+  chartCtx.fillRect(0, 0, w, h);
+  const allValues = chartHistory.stepReward.concat(chartHistory.episodeReward);
+  if (allValues.length < 2) return;
+  const minV = Math.min(...allValues);
+  const maxV = Math.max(...allValues);
+  const range = maxV - minV || 1;
+  const maxStep = chartHistory.steps[chartHistory.steps.length - 1] || 1;
+  const toXY = (step, value) => [
+    (step / maxStep) * (w - 8) + 4,
+    h - 4 - ((value - minV) / range) * (h - 8),
+  ];
+  const drawLine = (steps, values, color) => {
+    if (values.length < 2) return;
+    chartCtx.strokeStyle = color;
+    chartCtx.lineWidth = 2;
+    chartCtx.beginPath();
+    steps.forEach((step, i) => {
+      const [x, y] = toXY(step, values[i]);
+      if (i === 0) chartCtx.moveTo(x, y); else chartCtx.lineTo(x, y);
+    });
+    chartCtx.stroke();
+  };
+  drawLine(chartHistory.steps, chartHistory.stepReward, "#4ade8099");
+  drawLine(chartHistory.episodeSteps, chartHistory.episodeReward, "#60a5fa");
+}
+
+async function ensureLiveNetwork() {
+  if (liveNetworkScenario === "midtown_east") return;
+  const network = await getJSON("/api/scenarios/midtown_east/network");
+  buildNetwork(network);
+  liveNetworkScenario = "midtown_east";
+}
+
+function handleLiveMessage(event) {
+  const msg = JSON.parse(event.data);
+  if (msg.type === "frame") {
+    renderStep(msg);
+    metricModeLabel.textContent = "TRAINING";
+    metricController.textContent = `${msg.timesteps} steps`;
+    chartHistory.steps.push(msg.timesteps);
+    chartHistory.stepReward.push(msg.step_reward_mean);
+    if (msg.episode_reward_mean !== null && msg.episode_reward_mean !== undefined) {
+      chartHistory.episodeSteps.push(msg.timesteps);
+      chartHistory.episodeReward.push(msg.episode_reward_mean);
+    }
+    drawChart();
+  } else if (msg.type === "done") {
+    setLiveRunning(false);
+    setStatus(`Training finished (${msg.model_path}).`);
+  } else if (msg.type === "error") {
+    setLiveRunning(false);
+    setStatus(`Training error: ${msg.message}`);
+  }
+}
+
+function setLiveRunning(running) {
+  liveDot.classList.toggle("on", running);
+  liveStartBtn.disabled = running;
+  liveStopBtn.disabled = !running;
+  liveProfileSelect.disabled = running;
+  liveTimestepsInput.disabled = running;
+}
+
+function openLiveSocket() {
+  if (liveSocket) return;
+  liveSocket = new WebSocket(`ws://${location.host}/api/training/stream`);
+  liveSocket.onmessage = handleLiveMessage;
+  liveSocket.onerror = () => setStatus("Training stream connection error.");
+  liveSocket.onclose = () => { liveSocket = null; setLiveRunning(false); };
+}
+
+async function startLiveTraining() {
+  setStatus("Starting training…");
+  try {
+    await ensureLiveNetwork();
+    const response = await fetch("/api/training/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scenario: "midtown_east",
+        profile: liveProfileSelect.value,
+        total_timesteps: Number(liveTimestepsInput.value),
+      }),
+    });
+    if (!response.ok) throw new Error(`start failed: ${response.status}`);
+    resetChart();
+    setLiveRunning(true);
+    setStatus("");
+    openLiveSocket();
+  } catch (err) {
+    setLiveRunning(false);
+    setStatus(`Failed to start training: ${err.message}`);
+  }
+}
+
+async function stopLiveTraining() {
+  try {
+    await fetch("/api/training/stop", { method: "POST" });
+  } catch (err) {
+    setStatus(`Failed to stop training: ${err.message}`);
+  }
+}
+
+// Reconnects to an already-running session when switching back to the Live tab --
+// without this, re-entering the tab would show nothing (a fresh WebSocket only gets
+// messages from its own subscribe point forward) and clicking "Start" would hit the
+// backend's 409 conflict for a session that's already running.
+async function syncLiveStatus() {
+  try {
+    const status = await getJSON("/api/training/status");
+    setLiveRunning(Boolean(status.running));
+    if (status.running) {
+      await ensureLiveNetwork();
+      openLiveSocket();
+    }
+  } catch (err) {
+    setStatus(`Failed to check training status: ${err.message}`);
+  }
+}
+
+function switchMode(mode) {
+  const live = mode === "live";
+  tabReplay.classList.toggle("active", !live);
+  tabLive.classList.toggle("active", live);
+  replayControls.style.display = live ? "none" : "";
+  liveControls.style.display = live ? "" : "none";
+  chartPanel.style.display = live ? "" : "none";
+  document.getElementById("bottom-bar").style.display = live ? "none" : "";
+  if (live) {
+    playing = false;
+    playPauseBtn.textContent = "▶";
+    metricModeLabel.textContent = "TRAINING";
+    syncLiveStatus();
+  } else {
+    if (liveSocket) { liveSocket.close(); liveSocket = null; }
+    metricModeLabel.textContent = "CONTROLLER";
+    metricController.textContent = "–";
+    setStatus("");
+  }
+}
+
+tabReplay.addEventListener("click", () => switchMode("replay"));
+tabLive.addEventListener("click", () => switchMode("live"));
+liveStartBtn.addEventListener("click", startLiveTraining);
+liveStopBtn.addEventListener("click", stopLiveTraining);
 
 async function init() {
   try {

@@ -1,3 +1,13 @@
+import asyncio
+import queue
+import threading
+from contextlib import suppress
+
+from fastapi import WebSocket, WebSocketDisconnect
+from pydantic import Field
+
+from dashboard.backend.training_stream import LiveTrainingSession
+
 import csv
 import logging
 import os
@@ -208,6 +218,100 @@ def list_results() -> list[ResultInfo]:
             name=table.parent.name, summary=summary.read_text(encoding="utf-8"), rows=rows,
         ))
     return results
+
+
+
+
+
+_training_lock = threading.Lock()
+_training_session: LiveTrainingSession | None = None
+
+
+class TrainingRequest(BaseModel):
+    scenario: str
+    profile: str
+    total_timesteps: int = Field(gt=0)
+    decision_interval_s: float = Field(default=10.0, gt=0, allow_inf_nan=False)
+    seed: int = 0
+
+
+@app.post("/api/training/start", status_code=202)
+def start_training(request: TrainingRequest) -> dict[str, str]:
+    global _training_session
+    with _training_lock:
+        if _training_session is not None and _training_session.status["running"]:
+            raise HTTPException(status_code=409, detail="Training is already running")
+        path = SCENARIOS_DIR / request.scenario / "scenario.yaml"
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="Scenario not found")
+        if request.profile not in load_scenario(path).demand_profiles:
+            raise HTTPException(status_code=422, detail="Unknown demand profile")
+        _training_session = LiveTrainingSession(
+            path, request.profile, request.total_timesteps, request.decision_interval_s, request.seed,
+        )
+        _training_session.start()
+    return {"status": "started"}
+
+
+@app.get("/api/training/status")
+def training_status() -> dict[str, Any]:
+    with _training_lock:
+        return _training_session.status if _training_session is not None else {"running": False}
+
+
+@app.post("/api/training/stop")
+def stop_training() -> dict[str, str]:
+    with _training_lock:
+        if _training_session is None or not _training_session.status["running"]:
+            raise HTTPException(status_code=404, detail="No training session running")
+        _training_session.stop()
+    return {"status": "stopped"}
+
+
+@app.websocket("/api/training/stream")
+async def training_stream(websocket: WebSocket) -> None:
+    await websocket.accept()
+    with _training_lock:
+        session = _training_session
+        if session is not None:
+            with session._lock:
+                subscriber = session.subscribe() if session.status["running"] else None
+        else:
+            subscriber = None
+    if subscriber is None:
+        await websocket.close(code=1008, reason="No training session running")
+        return
+
+    async def forward() -> None:
+        while True:
+            try:
+                message = subscriber.get_nowait()
+            except queue.Empty:
+                await asyncio.sleep(0.02)
+                continue
+            await websocket.send_json(message)
+            if message["type"] in {"done", "error"}:
+                await websocket.close()
+                return
+
+    async def disconnected() -> None:
+        while (await websocket.receive())["type"] != "websocket.disconnect":
+            pass
+
+    tasks = [asyncio.create_task(forward()), asyncio.create_task(disconnected())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        session.unsubscribe(subscriber)
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            with suppress(asyncio.CancelledError, WebSocketDisconnect):
+                await task
 
 
 if FRONTEND_DIR.is_dir():
