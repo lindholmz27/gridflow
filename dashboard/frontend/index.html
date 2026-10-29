@@ -531,6 +531,18 @@ const efficiencyCtx = efficiencyChart.getContext("2d");
 const chartHistory = { steps: [], stepReward: [], episodeSteps: [], episodeReward: [] };
 const efficiencyHistory = { steps: [], wait: [], smoothed: [] };
 const EFFICIENCY_SMOOTHING_WINDOW = 15;
+// Caps each series to its most recent points so the charts scroll forward as a session
+// runs instead of continually rescaling (and visually condensing) the whole history --
+// this also matters once a resumed session's "timesteps" starts from a large lifetime
+// count rather than near zero (see the min-relative x-axis below).
+const MAX_CHART_POINTS = 300;
+
+function trimToWindow(...parallelArrays) {
+  const excess = parallelArrays[0].length - MAX_CHART_POINTS;
+  if (excess > 0) {
+    for (const array of parallelArrays) array.splice(0, excess);
+  }
+}
 
 function resetChart() {
   chartHistory.steps = [];
@@ -561,9 +573,14 @@ function drawLineChart(canvas, ctx, series) {
   const minV = Math.min(...allValues);
   const maxV = Math.max(...allValues);
   const range = maxV - minV || 1;
-  const maxStep = Math.max(...allSteps) || 1;
+  // Relative to the window's own min, not absolute zero -- once a session resumes from
+  // a large lifetime step count, steps/maxStep alone would squeeze everything into a
+  // sliver near the right edge (e.g. 95000/96000 and 96000/96000 are both ~1.0).
+  const minStep = Math.min(...allSteps);
+  const maxStep = Math.max(...allSteps);
+  const stepRange = maxStep - minStep || 1;
   const toXY = (step, value) => [
-    (step / maxStep) * (w - 8) + 4,
+    ((step - minStep) / stepRange) * (w - 8) + 4,
     h - 4 - ((value - minV) / range) * (h - 8),
   ];
   for (const { steps, values, color } of series) {
@@ -610,15 +627,18 @@ function handleLiveMessage(event) {
       : `${msg.timesteps} steps`;
     chartHistory.steps.push(msg.timesteps);
     chartHistory.stepReward.push(msg.step_reward_mean);
+    trimToWindow(chartHistory.steps, chartHistory.stepReward);
     if (msg.episode_reward_mean !== null && msg.episode_reward_mean !== undefined) {
       chartHistory.episodeSteps.push(msg.timesteps);
       chartHistory.episodeReward.push(msg.episode_reward_mean);
+      trimToWindow(chartHistory.episodeSteps, chartHistory.episodeReward);
     }
     drawChart();
     efficiencyHistory.steps.push(msg.timesteps);
     efficiencyHistory.wait.push(msg.waiting_time_per_vehicle);
     const recent = efficiencyHistory.wait.slice(-EFFICIENCY_SMOOTHING_WINDOW);
     efficiencyHistory.smoothed.push(recent.reduce((sum, v) => sum + v, 0) / recent.length);
+    trimToWindow(efficiencyHistory.steps, efficiencyHistory.wait, efficiencyHistory.smoothed);
     drawEfficiencyChart();
     statVehicles.textContent = msg.vehicle_count;
     statDemand.textContent = `${Math.round(msg.demand_fraction * 100)}%`;
