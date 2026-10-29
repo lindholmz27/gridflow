@@ -5,6 +5,18 @@ This tracks everything decided autonomously during an extended unsupervised work
 everything you should look at. Organized by how much it matters. Nothing here is
 irreversible — all of it is easy to change.
 
+## How to open the dashboard
+
+```
+uv run uvicorn dashboard.backend.main:app --reload
+```
+
+Then open **http://127.0.0.1:8000** in a browser. One real recording is already included
+(off_peak, actuated controller) and should be selected automatically. Controls: play/pause,
+scrub bar, speed dropdown, orbit/zoom with the mouse. Generate more recordings with
+`uv run python -m benchmark.recorder --scenario scenarios/midtown_east/scenario.yaml --profile <am_rush|off_peak> --controller <none|fixed_time|actuated> --out recordings/midtown_east/<name>.jsonl.gz`
+(the RL controller isn't wired into that CLI yet — see `controllers/rl.py` if you want one from it).
+
 ## Worth a real look
 
 1. **Fixed-time baseline may lack signal coordination, not just be "busy."** Real benchmark
@@ -31,15 +43,13 @@ irreversible — all of it is easy to change.
    PettingZoo-based multi-agent setup — simpler, uses only Gymnasium+SB3, but less
    sophisticated than true multi-agent coordination learning if you want that later.
 
-3. **M6 dashboard: backend done, frontend not started.** `dashboard/backend/main.py` is a
-   working, tested FastAPI read-only API (scenarios, recordings list + download, results) —
-   solid ground to build on. The frontend needs your input regardless: section 12 of the spec
-   explicitly flags "frontend framework around Three.js (plain vs React with
-   react-three-fiber)" as an open question, and frontend/3D work is also the most
-   visually-judged part of this project — I have no reliable way to see a rendered page
-   myself in this environment (see the GUI note below), so anything built there needs your
-   eyes before it's trustworthy. I deliberately stopped here rather than guessing a framework
-   and building blind.
+3. **M6 dashboard: backend + a "plain" Three.js frontend both built now.** Owner feedback:
+   open it directly rather than block on the framework question. Built with plain Three.js
+   (CDN, no build step) since that was the lower-commitment of the two spec-listed options —
+   if you want it redone in React/react-three-fiber instead, that's still on the table, this
+   isn't locked in. One real recording included so there's something to look at immediately.
+   **I cannot see this rendered myself** (no working GUI tooling in this environment) — needs
+   your eyes. See "How to open it" below.
 
 4. **A dependency resolved to something that looked like a supply-chain red flag.**
    `uv add fastapi uvicorn` pulled in a `starlette` version whose `TestClient` demands a
