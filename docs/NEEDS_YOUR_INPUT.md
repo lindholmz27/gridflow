@@ -199,6 +199,42 @@ you've resumed at least once.
       ever see odd resume behavior while tests are running against a live server at the
       same time; it's a shared-file race in how I was testing, not a bug in the feature.)
 
+16. **M5: real 1,000,000-timestep curriculum vs. no-curriculum ablation, off_peak — honest
+    result, and a genuinely interesting finding about why it's inconclusive here.**
+    Trained two new models (`training/models/ppo_{off_peak,am_rush}_{curriculum,
+    no_curriculum}.zip`), same seed and timestep budget, curriculum on vs. off, to
+    isolate its effect cleanly (unlike comparing against the old 159,744-step
+    `ppo_off_peak.zip`, which differs in both timesteps AND curriculum, so that
+    comparison alone can't attribute a difference to either one). Full report:
+    `docs/results/m5_rl_curriculum_vs_baselines_off_peak/`.
+    - **More training clearly helped**: both new off_peak models cut travel time from
+      167.6s (old, 159k steps) to 122.1s, and waiting time from 114.6s to 66.6s — a real,
+      substantial improvement from the extra training alone.
+    - **Both new models still lose to `actuated`** (77.6s travel time) and are roughly
+      tied with `fixed_time` on travel time (122.1 vs 119.9s) while beating it on waiting
+      time (66.6 vs 69.9s) and losing on stops-per-vehicle (2.71 vs 2.07). RL is better
+      than it was, not yet competitive with the simple adaptive baseline, at off_peak.
+    - **Curriculum vs. no-curriculum came back bit-for-bit identical across every metric
+      and seed** at off_peak. I did not take that as "curriculum doesn't matter" without
+      checking — verified the two model files are genuinely different (different MD5
+      hashes, real weight differences, only 48.6% action agreement on random
+      observations) and then traced why: on the REAL off_peak observation stream the two
+      models agree 93% of the time (vs 48.6% random) because 93% of decision points have
+      zero vehicles present to discriminate on, and even where they genuinely disagreed
+      with a vehicle present, the **realized traffic-light state sequence came out
+      identical for all 900 simulated steps** — `SafetyGate`'s minimum-green timing (plus
+      action-value collapse at the several intersections with only 1 real green phase,
+      where every action maps to the same phase via modulo) absorbs nearly every
+      differing request into the same actual behavior. **This is real evidence, not a
+      guess, that off_peak is too light to give the RL agent meaningful control authority
+      to express a different strategy** — directly consistent with your "there really is
+      no off-peak in Midtown" instinct. A real curriculum ablation needs am_rush (or the
+      post-bbox-rebuild higher-demand network) specifically because it has enough traffic
+      for SafetyGate to not be the dominant constraint on outcomes.
+    - **Currently re-running the same matched pair on am_rush** (`ppo_am_rush_curriculum
+      .zip` / `ppo_am_rush_no_curriculum.zip`, same methodology) for a comparison that can
+      actually distinguish curriculum's effect — results land in a later item once done.
+
 ## Smaller things, fine as defaults but flagged
 
 8. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly
