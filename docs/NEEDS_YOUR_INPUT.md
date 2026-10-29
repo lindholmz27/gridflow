@@ -28,14 +28,15 @@ PPO policy used for the dashboard's existing recording was trained on ~160,000),
 simulation while two charts fill in alongside it: the RL reward curve, and a second,
 plainer **efficiency** chart (average seconds a car waits at a red light, lower is
 better) with a live stats strip above it (cars on road / current demand level / avg
-wait). Traffic also **ramps up as training progresses** — it starts at 20% of the
-profile's normal volume and climbs to 100% in four steps, so a client watching sees the
-model handle progressively harder conditions rather than being thrown full rush-hour
-demand immediately. You can switch to the Replay tab and back without losing the run —
-it reconnects to whatever's still training. Stop early any time; either way, the trained
-model is saved to `training/models/live_<timestamp>.zip` when it finishes. Needs the
-`websockets` package, which got added as a dev dependency for testing this (see item 12
-below) — already in `uv.lock`, nothing extra to install.
+wait). Traffic also **ramps up as training progresses** by default — starting at 20% of
+the profile's normal volume and climbing smoothly to 100% over the session — and you can
+now **drag a slider to manually set demand at any point while it's running** (item 17
+below), up to 200% for heavier-than-rush-hour conditions, taking over from the
+auto-ramp permanently for that session. You can switch to the Replay tab and back
+without losing the run — it reconnects to whatever's still training. Stop early any
+time; either way, the trained model is saved to `training/models/live_<timestamp>.zip`
+when it finishes. Needs the `websockets` package, which got added as a dev dependency for
+testing this (see item 12 below) — already in `uv.lock`, nothing extra to install.
 
 Training now **persists and compounds across sessions** too (item 15 below) — by default
 each new run picks up where the last one for that profile left off, rather than starting
@@ -43,6 +44,15 @@ from a random policy every time, so repeated demo sessions actually build on eac
 The "Continue from last model" checkbox controls this (on by default); the step counter
 switches to showing lifetime steps plus how many this particular run has added once
 you've resumed at least once.
+
+**There's also a second, rebuilt dashboard page at `/live.html`** (so `http://127.0.0.1
+:8000/live.html`), left alongside the original `index.html` rather than replacing it —
+a React + react-three-fiber rewrite with a major visual upgrade: real lighting, city
+building massing (semi-transparent so they don't block the view of traffic), lane
+markings, crosswalks, a proper three-bulb traffic signal design, and bloom glow on lit
+signals/vehicles. Functionally identical to the original (same replay/live-training
+features, same API), just substantially better-looking — open both and compare, and say
+if you want `/live.html` to become the default instead of a second option.
 
 ## Worth a real look
 
@@ -234,6 +244,31 @@ you've resumed at least once.
     - **Currently re-running the same matched pair on am_rush** (`ppo_am_rush_curriculum
       .zip` / `ppo_am_rush_no_curriculum.zip`, same methodology) for a comparison that can
       actually distinguish curriculum's effect — results land in a later item once done.
+
+17. **Live Training now has a manual, mid-session demand dial** (per your request to
+    adjust traffic for "different times of day" rather than just the two fixed presets) —
+    a slider in the Live Training panel you can drag WHILE a session is running, and
+    traffic visibly gets heavier/lighter within the same decision interval, not at the
+    next reset. By default it auto-ramps smoothly from 20% to 100% of whichever
+    profile's native rate over the session (replacing the old discrete 5-stage jumps with
+    something smoother); the moment you touch the slider, auto-ramping stops permanently
+    for that session and it's yours to drive. "100%" always means that profile's own
+    measured real rate — switching between off_peak and am_rush changes what 100% means,
+    by design, so the dial stays meaningful regardless of which one you picked.
+    - This is a genuinely different mechanism from route-file-based demand (which can't
+      change mid-episode at all): vehicles are now injected live via TraCI at a rate
+      the dial controls, using routes drawn from that profile's own existing `.rou.xml`
+      as a template pool (no live routing computation, just reuse of already-validated
+      trips) — the empty-route-file + live-injection approach is specific to Live
+      Training; offline training (`training/train.py`, the mastery-gated curriculum from
+      item 15) is completely separate and untouched.
+    - Go above 100% (up to 200%) to simulate genuinely heavier-than-rush-hour conditions,
+      or down toward 0% for a late-night lull — this is the first place in the project
+      you can actually push demand past am_rush's rate and watch what happens live,
+      rather than through an offline benchmark run.
+    - Verified end-to-end against the real running server (a mid-episode fraction change
+      took effect on the very next frame, vehicle count climbed from 1 to 18 over the
+      following frames at a 1.5x rate change) and through the actual browser slider.
 
 ## Smaller things, fine as defaults but flagged
 
