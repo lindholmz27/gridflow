@@ -249,6 +249,70 @@ you've resumed at least once.
 - A short-phase edge case in the actuated-program min/max-duration conversion could produce
   `minDur > maxDur`. Fixed with a clamp.
 
+## Potential bugs to watch for, and how to avoid them
+
+Written while two real 1,000,000-timestep training runs were going in the background
+(off_peak, curriculum vs. a matched no-curriculum ablation -- results not in yet, this
+section will get a results write-up once they finish). These aren't things that broke,
+they're risks specific to the system as it now stands (continual learning, curriculum,
+and now multiple concurrent SUMO processes for the first time this session) that are
+worth knowing before they bite.
+
+- **Benchmarking against `live_latest_<profile>.zip` while a live session might still be
+  writing to it.** `LiveTrainingSession._run()` calls `model.save(latest_path)` directly
+  (not an atomic write-then-rename), so a process reading that exact path at the wrong
+  instant could see a truncated file. The REST API's 409-on-conflict guard prevents two
+  live sessions overlapping, but nothing stops an external reader (a benchmark run, a
+  script) from opening that path mid-write. **Avoid it**: check
+  `GET /api/training/status` for `"running": false` first, or just prefer the timestamped
+  `live_<timestamp>.zip` history files (never overwritten in place) when you need a
+  stable, reproducible checkpoint to benchmark or hand to someone else.
+
+- **Reading a training/offline-training output file before the process that's writing it
+  has actually exited.** Same root issue as above, for `training/train.py --out`:
+  `model.save()` isn't atomic. **Avoid it**: always wait for the process to fully exit
+  (confirmed via `ps -p <pid>`, not just "the log looks done") before touching its output
+  file — a backgrounded wait-for-exit command is more reliable than grepping the log for
+  a "finished" line, since a crash or a kill wouldn't print one.
+
+- **Mistaking a stalled/crashed background process for "still progressing."** A stale log
+  file can look identical to a slow-but-healthy one at a glance. **Avoid it**: check
+  process liveness (`ps -p <pid>`) *and* log recency together, not either alone — this
+  project already got bitten once earlier this session by trusting a cached `tail` of a
+  process that had actually already finished.
+
+- **Confounding a comparison by changing more than one variable between checkpoints.**
+  The three off_peak RL checkpoints that currently exist (`ppo_off_peak.zip`: 159,744
+  steps, no curriculum; `ppo_off_peak_curriculum.zip` and `ppo_off_peak_no_curriculum.zip`:
+  1,000,000 steps each, same seed, curriculum on/off respectively) are NOT all mutually
+  clean comparisons — the old one differs in both timestep budget and curriculum, so a
+  difference against it proves nothing about curriculum specifically. **Avoid it**: only
+  the matched pair (same seed, same budget, curriculum on vs. off) isolates curriculum's
+  effect; label every result with its exact training config so this isn't lost later, and
+  don't let the three-way "new vs. old" framing imply something the data doesn't support.
+
+- **Multiple concurrent SUMO/TraCI processes are new territory for this project** — until
+  this session, only one ever ran at a time. TraCI auto-assigns each process's
+  `--remote-port`, so collisions should be self-avoiding, but this combination (two
+  offline trainings plus an on-demand live session plus benchmark runs, all potentially
+  overlapping) hasn't been stress-tested. **Avoid it**: if a run ever fails with a
+  TraCI connection error that doesn't reproduce on retry, suspect port contention under
+  heavy concurrent load before assuming a logic bug.
+
+- **Unbounded growth of `training/models/*.zip`.** Every live session (even a short demo
+  click) and every offline run adds a new timestamped file that's never cleaned up; real
+  usage will accumulate these indefinitely. Not a bug today (files are small, ~75-200KB),
+  but **worth a retention policy** (e.g. keep the N most recent, or prune anything older
+  than X days) before this becomes a tool used regularly, rather than after disk usage
+  becomes a visible problem.
+
+- **A future `stable-baselines3` upgrade could silently break loading old checkpoints.**
+  `PPO.load()` isn't guaranteed forward-compatible across major SB3 versions. **Avoid
+  it**: after any dependency upgrade, explicitly reload every checkpoint you still care
+  about (as I did manually for `ppo_off_peak.zip` before trusting it in today's
+  comparison) before assuming old results are still reproducible, rather than discovering
+  a break only when a demo fails live.
+
 ## Status at end of session
 
 - **M0 (setup):** complete, unchanged from before this session.
