@@ -20,6 +20,17 @@ recording is ~1hr of simulated time), orbit/zoom with the mouse. Generate more w
 (the RL controller isn't wired into that CLI yet — see the inline script in recent commits,
 or `controllers/rl.py`, for the pattern).
 
+There's now a second tab, **Live Training**, directly answering "is this a model that
+*shows* machine learning, or one that's actually learning?" — this one actually trains.
+Pick a demand profile and a timestep budget (20,000 is a reasonable few-minute demo; the
+PPO policy used for the dashboard's existing recording was trained on ~160,000), hit
+**Start Training**, and watch the same 3D view update live from a real running SUMO
+simulation while a reward chart fills in alongside it. You can switch to the Replay tab
+and back without losing the run — it reconnects to whatever's still training. Stop early
+any time; either way, the trained model is saved to `training/models/live_<timestamp>.zip`
+when it finishes. Needs the `websockets` package, which got added as a dev dependency for
+testing this (see item 12 below) — already in `uv.lock`, nothing extra to install.
+
 ## Worth a real look
 
 1. **RESOLVED — Park Avenue was in permanent gridlock, not just heavily used.** You
@@ -102,6 +113,32 @@ or `controllers/rl.py`, for the pattern).
    dependency at all). Worth a skeptical look at `uv.lock` next time you update dependencies;
    I can't confirm whether `httpx2` is a legitimate new package or something to avoid entirely.
 
+12. **Live training feature (just built, per your request) — a second `websockets`
+    dependency got added, worth the same skeptical look as item 7.** `uv add --dev
+    websockets` — this is the well-known, very widely used package (not the `httpx2`
+    situation from item 7; I checked it's a legitimate, long-standing project before
+    adding it), needed because `uvicorn` doesn't bundle a WebSocket implementation of its
+    own. Codex built the feature (`dashboard/backend/training_stream.py`), but its sandbox
+    can't bind TCP sockets at all, so it could only get 2 of 6 of its own tests passing —
+    I independently re-ran everything with real sockets (all 6 pass) and manually drove
+    the live running server end-to-end myself (start → real WebSocket frames with real
+    vehicle/signal data → stop → model saved) before committing. I did find and fix one
+    real bug in its code during review: all 13 intersections share a single simulation and
+    end an episode at the same simulated moment, so the training-progress "episode count"
+    shown live would have been inflated 13x per actual episode (counting each intersection
+    separately) — fixed to count once per real episode, since this number is client-facing
+    and needs to be trustworthy.
+
+13. **PPO hyperparameters for live training are deliberately different from
+    `training/train.py`'s offline training** (`n_steps=8` vs. the default 2048) — chosen
+    so policy updates happen roughly every 100 simulation steps instead of every 2048,
+    since a live consulting demo needs to show *visible* progress within a few minutes,
+    not just be the most sample-efficient configuration. This means the live-trained model
+    is not directly comparable in quality to `training/models/ppo_off_peak.zip` (the one
+    used in the `rl_ppo` recording) — if you want a model trained live to replace that
+    recording, it'd need a much longer `total_timesteps` budget during the live run, not
+    just more episodes at the current fast-update pace.
+
 ## Smaller things, fine as defaults but flagged
 
 8. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly
@@ -171,11 +208,14 @@ or `controllers/rl.py`, for the pattern).
   several times already and given feedback through multiple fix rounds: invisible roads (a
   real triangle-winding bug), too-slow playback (a real speed-calculation issue), per-lane
   detail/vehicle trails/signal-connector lines, and the gridlock root-cause investigation
-  that led to the demand fix (item 1). Still open: whether you want a React/r3f rewrite.
+  that led to the demand fix (item 1). Extended beyond the original spec with a **Live
+  Training** tab (items 12-13 above) — watch a PPO policy actually train in real time
+  against a live SUMO simulation, for consulting demos specifically. Still open: whether
+  you want a React/r3f rewrite of the whole frontend.
 - **M7 (portfolio polish):** not started. `docs/NEEDS_YOUR_INPUT.md` (this file) and
   `docs/results/` are the closest thing to a findings write-up so far; a real README/portfolio
   narrative pulling these together is still open.
 
 All work is committed to git (`git log` has the full history with detailed commit messages
 covering what changed and why for each milestone). Nothing is left uncommitted or in a broken
-state — `uv run pytest tests/ -m ""` passes in full (80 tests) as of the last commit.
+state — `uv run pytest tests/ -m ""` passes in full (86 tests) as of the last commit.
