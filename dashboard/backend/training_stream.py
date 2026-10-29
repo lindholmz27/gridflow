@@ -1,7 +1,6 @@
 import queue
 import threading
 import time
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -12,55 +11,9 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecMonitor
 
 from benchmark.recorder import _vehicle_state
-from scenarios.config import DemandProfileConfig, ScenarioConfig, load_scenario
+from scenarios.config import ScenarioConfig, load_scenario
+from training.curriculum import CURRICULUM_DEMAND_FRACTIONS, build_curriculum_stages
 from training.env import TrafficSignalVecEnv
-
-# Live training ramps demand up over the course of a run -- a short demo should visibly
-# start light and get busier, not throw full rush-hour volume at an undertrained policy
-# from step one. Fractions of the base profile's full vehicle count, reached in equal
-# slices of training progress (see _select_stage).
-CURRICULUM_DEMAND_FRACTIONS: tuple[float, ...] = (0.2, 0.4, 0.6, 0.8, 1.0)
-
-
-def _thin_route_file(source: Path, fraction: float, out_path: Path) -> None:
-    root = ET.parse(source).getroot()
-    kept = ET.Element(root.tag, root.attrib)
-    carry = 0.0
-    for child in root:
-        if child.tag != "vehicle":
-            kept.append(child)
-            continue
-        carry += fraction
-        if carry >= 1.0:
-            carry -= 1.0
-            kept.append(child)
-    ET.indent(kept)
-    ET.ElementTree(kept).write(out_path, encoding="utf-8", xml_declaration=True)
-
-
-def _build_curriculum_stages(
-    scenario: ScenarioConfig, profile_name: str, stage_dir: Path,
-) -> list[tuple[float, str]]:
-    """Registers one synthetic, thinned demand profile per fraction (below 1.0) directly
-    into `scenario.demand_profiles` (in memory only -- never written back to
-    scenario.yaml) and returns [(fraction, profile_name), ...] in increasing order. The
-    1.0 stage reuses the original profile/route file exactly, rather than a redundant
-    untouched copy.
-    """
-    base = scenario.demand_profiles[profile_name]
-    stages: list[tuple[float, str]] = []
-    for fraction in CURRICULUM_DEMAND_FRACTIONS:
-        if fraction >= 1.0:
-            stages.append((1.0, profile_name))
-            continue
-        stage_name = f"{profile_name}__curriculum_{int(fraction * 100)}"
-        route_path = stage_dir / f"{stage_name}.rou.xml"
-        _thin_route_file(base.route_file, fraction, route_path)
-        scenario.demand_profiles[stage_name] = DemandProfileConfig(
-            stage_name, route_path, base.duration_s, base.warmup_s,
-        )
-        stages.append((fraction, stage_name))
-    return stages
 
 
 def _select_stage(progress_fraction: float, stages: list[tuple[float, str]]) -> tuple[float, str]:
@@ -251,7 +204,7 @@ class LiveTrainingSession:
         try:
             scenario = load_scenario(self.scenario_path)
             curriculum_dir = TemporaryDirectory(prefix="gridflow-curriculum-")
-            stages = _build_curriculum_stages(scenario, self.profile_name, Path(curriculum_dir.name))
+            stages = build_curriculum_stages(scenario, self.profile_name, Path(curriculum_dir.name))
             progress = _Progress()
             env = _CurriculumVecEnv(
                 scenario, stages, progress, seed=self.seed,

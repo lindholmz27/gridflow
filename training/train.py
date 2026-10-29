@@ -7,14 +7,18 @@ import argparse
 import sys
 import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.vec_env import VecMonitor
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT))
 
 from scenarios.config import load_scenario  # noqa: E402
+from training.curriculum import MasteryCurriculumVecEnv, MasteryTracker, build_curriculum_stages  # noqa: E402
 from training.env import TrafficSignalVecEnv  # noqa: E402
 
 
@@ -32,6 +36,35 @@ class _ProgressCallback(BaseCallback):
         return True
 
 
+class _CurriculumCallback(BaseCallback):
+    """Feeds each completed episode's reward into the MasteryTracker and logs stage
+    advances. Episodes end for every sub-env on the same step (one shared simulation --
+    see training/env.py), so this uses the mean reward across all of them as the
+    system-wide signal for "has this demand level been learned," rather than any single
+    intersection's reward.
+    """
+
+    def __init__(self, tracker: MasteryTracker, stages: list[tuple[float, str]]) -> None:
+        super().__init__()
+        self.tracker = tracker
+        self.stages = stages
+        self.episode_count = 0
+
+    def _on_step(self) -> bool:
+        episode_rewards = [info["episode"]["r"] for info in self.locals["infos"] if "episode" in info]
+        if episode_rewards:
+            self.episode_count += 1
+            advanced = self.tracker.record_episode(float(np.mean(episode_rewards)))
+            if advanced:
+                fraction, name = self.stages[self.tracker.stage_index]
+                print(
+                    f"  curriculum: advancing to stage {self.tracker.stage_index + 1}/"
+                    f"{self.tracker.num_stages} ({fraction:.0%} demand, '{name}') "
+                    f"after {self.episode_count} episodes total", flush=True,
+                )
+        return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", type=Path, default=ROOT / "scenarios/midtown_east/scenario.yaml")
@@ -40,22 +73,54 @@ def main() -> int:
     parser.add_argument("--total-timesteps", type=int, default=20000)
     parser.add_argument("--decision-interval-s", type=float, default=10.0)
     parser.add_argument("--out", type=Path, default=ROOT / "training/models/ppo_off_peak.zip")
+    parser.add_argument(
+        "--curriculum", action=argparse.BooleanOptionalAction, default=True,
+        help="Hold demand at a low level until reward plateaus, then raise it, instead of "
+             "training at the profile's full demand from step one (default: on).",
+    )
+    parser.add_argument("--curriculum-min-episodes", type=int, default=5,
+                         help="Minimum episodes at a stage before it can advance.")
+    parser.add_argument("--curriculum-patience", type=int, default=5,
+                         help="Episodes without a new best reward before a stage is considered learned.")
     args = parser.parse_args()
 
     scenario = load_scenario(args.scenario)
-    env = TrafficSignalVecEnv(
-        scenario, args.profile, seed=args.seed, decision_interval_s=args.decision_interval_s,
-    )
+    curriculum_dir: TemporaryDirectory[str] | None = None
+    callbacks: list[BaseCallback] = [_ProgressCallback()]
+    if args.curriculum:
+        curriculum_dir = TemporaryDirectory(prefix="gridflow-curriculum-")
+        stages = build_curriculum_stages(scenario, args.profile, Path(curriculum_dir.name))
+        tracker = MasteryTracker(
+            num_stages=len(stages), min_episodes=args.curriculum_min_episodes,
+            patience=args.curriculum_patience,
+        )
+        env = MasteryCurriculumVecEnv(
+            scenario, stages, tracker, seed=args.seed, decision_interval_s=args.decision_interval_s,
+        )
+        callbacks.append(_CurriculumCallback(tracker, stages))
+        print(f"Curriculum: {len(stages)} stages {[f for f, _ in stages]}, "
+              f"min_episodes={args.curriculum_min_episodes}, patience={args.curriculum_patience}",
+              flush=True)
+    else:
+        env = TrafficSignalVecEnv(
+            scenario, args.profile, seed=args.seed, decision_interval_s=args.decision_interval_s,
+        )
     print(f"Env ready: {env.num_envs} intersections, obs shape {env.observation_space.shape}, "
           f"action space {env.action_space}", flush=True)
+    # VecMonitor is what actually tags each info dict with "episode" when one ends --
+    # without it _CurriculumCallback never sees a completed episode and the tracker
+    # would silently sit at stage 0 forever.
+    monitored = VecMonitor(env)
 
-    model = PPO("MlpPolicy", env, verbose=0, seed=args.seed, device="cpu")
+    model = PPO("MlpPolicy", monitored, verbose=0, seed=args.seed, device="cpu")
     model._gridflow_start = time.monotonic()  # type: ignore[attr-defined]
     start = time.monotonic()
     try:
-        model.learn(total_timesteps=args.total_timesteps, callback=_ProgressCallback())
+        model.learn(total_timesteps=args.total_timesteps, callback=callbacks)
     finally:
         env.close()
+        if curriculum_dir is not None:
+            curriculum_dir.cleanup()
     elapsed = time.monotonic() - start
 
     args.out.parent.mkdir(parents=True, exist_ok=True)

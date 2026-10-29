@@ -6,11 +6,9 @@ import socket
 import struct
 import threading
 import time
-import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -19,15 +17,8 @@ import pytest
 import uvicorn
 
 from dashboard.backend import main
-from dashboard.backend.training_stream import (
-    CURRICULUM_DEMAND_FRACTIONS,
-    LiveTrainingSession,
-    _build_curriculum_stages,
-    _latest_model_path,
-    _select_stage,
-    _thin_route_file,
-)
-from scenarios.config import load_scenario
+from dashboard.backend.training_stream import LiveTrainingSession, _latest_model_path, _select_stage
+from training.curriculum import CURRICULUM_DEMAND_FRACTIONS
 
 
 class WebSocketClient(AbstractContextManager["WebSocketClient"]):
@@ -195,7 +186,9 @@ def test_stop_finishes_thread(server: Server) -> None:
         frames_until_done(ws)
     status = server.request("GET", "status")[1]
     assert not status["running"]
-    assert 0 < status["timesteps"] < 10_000
+    # timesteps is a lifetime count once continual learning resumes a prior checkpoint
+    # (real past usage may have left one on disk) -- check THIS session's own budget.
+    assert 0 < status["timesteps"] - status["resumed_from_timesteps"] < 10_000
     assert main._training_session is not None
     assert main._training_session._thread is not None
     assert not main._training_session._thread.is_alive()
@@ -246,40 +239,6 @@ def test_training_error_is_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not session.status["running"]
 
 
-def test_thin_route_file(tmp_path: Path) -> None:
-    source = tmp_path / "source.rou.xml"
-    source.write_text(
-        "<routes>" + "".join(f'<vehicle id="{i}" depart="{i}"/>' for i in range(10)) + "</routes>"
-    )
-    out = tmp_path / "thinned.rou.xml"
-    _thin_route_file(source, 0.5, out)
-    kept = ET.parse(out).getroot()
-    assert [child.get("id") for child in kept if child.tag == "vehicle"] == [
-        "1", "3", "5", "7", "9",
-    ]
-
-
-def test_build_curriculum_stages_increase_monotonically() -> None:
-    scenario = load_scenario(main.SCENARIOS_DIR / "midtown_east/scenario.yaml")
-    base_count = sum(
-        1 for _, element in ET.iterparse(scenario.demand_profiles["off_peak"].route_file, events=("end",))
-        if element.tag == "vehicle"
-    )
-    with TemporaryDirectory() as tmp:
-        stages = _build_curriculum_stages(scenario, "off_peak", Path(tmp))
-        assert [fraction for fraction, _ in stages] == list(CURRICULUM_DEMAND_FRACTIONS)
-        assert stages[-1] == (1.0, "off_peak")
-        counts = [
-            sum(
-                1 for _, element in ET.iterparse(scenario.demand_profiles[name].route_file, events=("end",))
-                if element.tag == "vehicle"
-            )
-            for _, name in stages
-        ]
-        assert counts == sorted(counts)
-        assert counts[-1] == base_count
-
-
 def test_select_stage_boundaries() -> None:
     stages = [(0.2, "a"), (0.4, "b"), (0.6, "c"), (0.8, "d"), (1.0, "e")]
     assert _select_stage(0.0, stages) == (0.2, "a")
@@ -290,6 +249,11 @@ def test_select_stage_boundaries() -> None:
 
 
 def test_continual_learning_resumes_from_latest_model(server: Server) -> None:
+    # Real past usage may have left a genuine checkpoint on disk for this profile; the
+    # byte-snapshot fixture restores it afterward, but this test needs a known-clean
+    # starting point to assert the FIRST run here began from zero.
+    _latest_model_path(main.ROOT / "training/models", "off_peak").unlink(missing_ok=True)
+
     server.start(total_timesteps=312)
     with server.websocket() as ws:
         frames_one, _ = frames_until_done(ws)
