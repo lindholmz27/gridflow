@@ -132,6 +132,17 @@ const labelGroup = new THREE.Group();
 scene.add(labelGroup);
 
 let center = { x: 0, y: 0 };
+let tlsPositions = [];
+
+function nearestTls(x, z) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const tls of tlsPositions) {
+    const d = (tls.x - x) ** 2 + (tls.z - z) ** 2;
+    if (d < bestDist) { bestDist = d; best = tls; }
+  }
+  return best;
+}
 
 const LANE_WIDTH = 3.2;
 const AVENUE_COLOR = 0x4a5d73;
@@ -203,17 +214,21 @@ function buildNetwork(network) {
 
   const byName = new Map();
   for (const edge of network.edges) {
-    const points = edge.shape.map((p) => [p[0] - center.x, p[1] - center.y]);
-    if (points.length < 2) continue;
     const color = AVENUE_NAMES.has(edge.name)
       ? AVENUE_COLOR : edge.name ? CROSS_STREET_COLOR : UNNAMED_COLOR;
-    const geometry = roadRibbon(points, Math.max(edge.lanes, 1) * LANE_WIDTH * 0.5);
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
-    roadGroup.add(mesh);
-    if (edge.name) {
-      const mid = points[Math.floor(points.length / 2)];
+    let midpoint = null;
+    for (const lane of edge.lanes) {
+      const points = lane.shape.map((p) => [p[0] - center.x, p[1] - center.y]);
+      if (points.length < 2) continue;
+      // Slightly narrower than the real lane width so adjacent lanes show a visible gap.
+      const geometry = roadRibbon(points, (lane.width / 2) * 0.86);
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
+      roadGroup.add(mesh);
+      midpoint = points[Math.floor(points.length / 2)];
+    }
+    if (edge.name && midpoint) {
       if (!byName.has(edge.name)) byName.set(edge.name, []);
-      byName.get(edge.name).push(mid);
+      byName.get(edge.name).push(midpoint);
     }
   }
 
@@ -224,6 +239,10 @@ function buildNetwork(network) {
     sprite.position.set(cx, 14, cz);
     labelGroup.add(sprite);
   }
+
+  tlsPositions = network.tls.map((tls) => ({
+    id: tls.id, x: tls.x - center.x, z: tls.y - center.y,
+  }));
 
   const poleGeometry = new THREE.CylinderGeometry(0.4, 0.4, 7, 6);
   const bulbGeometry = new THREE.SphereGeometry(2.2, 12, 12);
@@ -256,30 +275,73 @@ function buildNetwork(network) {
   controls.update();
 }
 
-// Vehicles: a growing pool of small boxes, reused across frames.
-const vehiclePool = [];
+// Vehicles keyed by id (not index) so a trail can follow the SAME vehicle across
+// frames -- the per-step vehicle list order isn't stable, so index-based reuse
+// would otherwise attach one vehicle's trail history to a different vehicle.
+const TRAIL_LENGTH = 10;
 const vehicleGeometry = new THREE.BoxGeometry(4, 2, 2);
-function vehicleMeshAt(index) {
-  while (vehiclePool.length <= index) {
+const vehicles = new Map(); // id -> { mesh, trail: [[x,z],...], trailLine }
+const connectorGroup = new THREE.Group();
+scene.add(connectorGroup);
+let connectorLines = new THREE.LineSegments(
+  new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.35 }),
+);
+connectorGroup.add(connectorLines);
+
+function vehicleEntry(id) {
+  let entry = vehicles.get(id);
+  if (!entry) {
     const mesh = new THREE.Mesh(vehicleGeometry, new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
-    mesh.visible = false;
-    scene.add(mesh);
-    vehiclePool.push(mesh);
+    const trailLine = new THREE.Line(
+      new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.45 }),
+    );
+    scene.add(mesh, trailLine);
+    entry = { mesh, trail: [], trailLine };
+    vehicles.set(id, entry);
   }
-  return vehiclePool[index];
+  return entry;
 }
 
 function renderStep(step) {
-  const vehicles = step.vehicles;
-  for (let i = 0; i < vehicles.length; i++) {
-    const [id, x, y, angle, speed, state] = vehicles[i];
-    const mesh = vehicleMeshAt(i);
-    mesh.visible = true;
-    mesh.position.set(x - center.x, 1, y - center.y);
-    mesh.rotation.y = -(angle * Math.PI) / 180;
-    mesh.material.color.setHex(STATE_COLOR[state] ?? 0x8a97a6);
+  const seen = new Set();
+  const connectorPoints = [];
+  for (const [id, x, y, angle, speed, state] of step.vehicles) {
+    seen.add(id);
+    const entry = vehicleEntry(id);
+    const px = x - center.x;
+    const pz = y - center.y;
+    const color = STATE_COLOR[state] ?? 0x8a97a6;
+    entry.mesh.visible = true;
+    entry.mesh.position.set(px, 1, pz);
+    entry.mesh.rotation.y = -(angle * Math.PI) / 180;
+    entry.mesh.material.color.setHex(color);
+
+    entry.trail.push([px, pz]);
+    if (entry.trail.length > TRAIL_LENGTH) entry.trail.shift();
+    if (entry.trail.length >= 2) {
+      const points = entry.trail.map(([tx, tz]) => new THREE.Vector3(tx, 0.3, tz));
+      entry.trailLine.geometry.dispose();
+      entry.trailLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
+      entry.trailLine.material.color.setHex(color);
+      entry.trailLine.visible = true;
+    }
+
+    if (state === "stopped") {
+      const nearest = nearestTls(px, pz);
+      if (nearest) {
+        connectorPoints.push(new THREE.Vector3(px, 1, pz), new THREE.Vector3(nearest.x, 1, nearest.z));
+      }
+    }
   }
-  for (let i = vehicles.length; i < vehiclePool.length; i++) vehiclePool[i].visible = false;
+  for (const [id, entry] of vehicles) {
+    if (seen.has(id)) continue;
+    scene.remove(entry.mesh, entry.trailLine);
+    entry.trailLine.geometry.dispose();
+    vehicles.delete(id);
+  }
+
+  connectorLines.geometry.dispose();
+  connectorLines.geometry = new THREE.BufferGeometry().setFromPoints(connectorPoints);
 
   const signalById = new Map(step.signals);
   for (const group of tlsGroup.children) {
@@ -292,7 +354,7 @@ function renderStep(step) {
   }
 
   metricTime.textContent = `${step.t.toFixed(0)}s`;
-  metricCount.textContent = vehicles.length;
+  metricCount.textContent = step.vehicles.length;
 }
 
 function animate() {

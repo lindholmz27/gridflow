@@ -69,11 +69,16 @@ class ResultInfo(BaseModel):
     rows: list[dict[str, str | float | int]]
 
 
+class LaneShape(BaseModel):
+    id: str
+    width: float
+    shape: list[tuple[float, float]]
+
+
 class EdgeShape(BaseModel):
     id: str
     name: str
-    lanes: int
-    shape: list[tuple[float, float]]
+    lanes: list[LaneShape]
 
 
 class TlsPosition(BaseModel):
@@ -113,8 +118,14 @@ def get_network(name: str) -> NetworkInfo:
     net = _sumolib().net.readNet(str(scenario.network))
     edges = [
         EdgeShape(
-            id=edge.getID(), name=edge.getName(), lanes=edge.getLaneNumber(),
-            shape=[(float(x), float(y)) for x, y in edge.getShape()],
+            id=edge.getID(), name=edge.getName(),
+            lanes=[
+                LaneShape(
+                    id=lane.getID(), width=float(lane.getWidth()),
+                    shape=[(float(x), float(y)) for x, y in lane.getShape()],
+                )
+                for lane in edge.getLanes()
+            ],
         )
         for edge in net.getEdges()
     ]
