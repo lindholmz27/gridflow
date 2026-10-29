@@ -1,0 +1,81 @@
+# Decisions made while you were away — review when back
+
+This tracks everything decided autonomously during an extended unsupervised work session
+(2026-10-29), per your instruction to make as much progress as possible and compile
+everything you should look at. Organized by how much it matters. Nothing here is
+irreversible — all of it is easy to change.
+
+## Worth a real look
+
+1. **Fixed-time baseline may lack signal coordination, not just be "busy."** Real benchmark
+   numbers (`docs/results/m3_fixed_time_vs_actuated/`) show ~9-11 stops per vehicle for trips
+   that are mostly a few blocks long, and this barely improves even at off-peak demand (60%
+   less volume only dropped stops ~1.5). Individual signal cycles look reasonable (90s, ~43%
+   split) when inspected directly, so this looks like a lack of *progression/coordination*
+   along the Park Ave corridor, not locally broken timing. I did NOT attempt to fix this
+   (computing real signal-offset coordination is a substantial traffic-engineering task, and
+   there's a genuine tradeoff: a more realistic baseline is more credible, but a *less* tuned
+   one gives the eventual RL controller more visible room to show improvement — those pull in
+   different directions for what story you want the portfolio piece to tell). See
+   `docs/network_import.md` and the M3 results for the full picture.
+
+2. **RL design choices** (`docs/rl_design.md`) — observation encoding, reward function
+   (`-waiting time`, PROJECT_SPEC's own suggestion), action space (padded/clipped for
+   heterogeneous intersections), decision interval (10s), and algorithm (PPO). All explained
+   with reasoning in that doc. The biggest judgment call: training a **shared-policy VecEnv**
+   (all ~13 intersections stepped in lockstep, one shared PPO policy) rather than a
+   PettingZoo-based multi-agent setup — simpler, uses only Gymnasium+SB3, but less
+   sophisticated than true multi-agent coordination learning if you want that later.
+
+3. **M6 dashboard not started** (or only minimally started, depending how far I got — check
+   this doc's bottom section for final status). This needs your input regardless: section 12
+   of the spec explicitly flags "frontend framework around Three.js (plain vs React with
+   react-three-fiber)" as an open question, and dashboard work is also the most
+   visually-judged part of this project — I have no reliable way to see a rendered page
+   myself in this environment (see the GUI note below), so anything built here needs your
+   eyes before it's trustworthy.
+
+## Smaller things, fine as defaults but flagged
+
+4. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly
+   after opening (a FOX/X11 toolkit issue with this XQuartz/macOS combination, not a config
+   problem I could fix by retrying). `scripts/plot_snapshot.py` is a working substitute
+   (static images, no GUI needed) and is what I used for all visual verification. If you want
+   the real GUI tools working, that's a separate debugging session — not blocking anything.
+
+5. **Demand profile numbers** (`scenarios/midtown_east/build_scenario.py`,
+   `CATEGORY_RATES_VEH_PER_HOUR`): am_rush 800/280 veh/hr (avenue/cross-street), off_peak
+   325/115 — these were your own confirmed defaults from earlier in the session, unchanged.
+   ~44-47% of randomly-sampled trips don't find a valid route (normal for a one-way grid with
+   uniform random OD sampling — SUMO's own `--ignore-errors` convention exists for exactly
+   this), so actual simulated vehicle counts are lower than the generated trip counts
+   (598 of 1350 for am_rush, 259 of 551 for off_peak).
+
+6. **M2/M3 fixed-time vs. actuated comparison was wrong on the first attempt, now fixed.**
+   Loading the actuated-control additional-file into the scenario made SUMO default to it
+   for *every* controller (including the fixed-time baseline), silently making the
+   "comparison" compare actuated against itself. Found via exact-duplicate result values,
+   fixed in `controllers/fixed_time.py` (now explicitly selects the static program), with a
+   regression test. Worth knowing about since it means any benchmark numbers you saw
+   mentioned mid-session before this point should be disregarded in favor of what's in
+   `docs/results/` now.
+
+## Bugs found and fixed along the way (no decision needed, just FYI)
+
+- Demand-generation weight files written without `ET.indent()` broke SUMO's line-per-element
+  parser, silently zeroing all demand weights (every trip degenerated to one edge).
+- Edge classification by coarse category let OSM-fragmented streets (Park Ave: 17 edges vs.
+  Madison's 3) absorb disproportionate demand share.
+- `randomTrips.py`'s redundant internal validation pass leaked a stray file into the repo
+  root and silently pre-filtered unroutable trips before the real duarouter validation ran.
+- `benchmark/harness.py`'s simulation loop had no time ceiling — a few teleport-looping stuck
+  vehicles could run a benchmark far past its configured duration (observed 13150s actual vs.
+  4500s configured). Added a bounded ceiling with a regression test.
+- A short-phase edge case in the actuated-program min/max-duration conversion could produce
+  `minDur > maxDur`. Fixed with a clamp.
+
+## Status at end of session
+
+(Filled in at the end of the session — see the final summary message for the authoritative
+version of this section; this file may be mid-edit if you're reading it while something is
+still running.)

@@ -1,0 +1,83 @@
+<?xml version='1.0' encoding='utf-8'?>
+<additional>
+  <tlLogic id="cluster_10125255964_10170640046_10170640047_10170640048_#9more" programID="actuated" type="actuated" offset="0">
+    <phase duration="82" state="G" minDur="41" maxDur="123" />
+    <phase duration="3" state="y" minDur="3" maxDur="3" />
+    <phase duration="5" state="r" minDur="5" maxDur="5" />
+  </tlLogic>
+  <tlLogic id="cluster_10125255965_10125255967_10125255968_10170640065_#7more" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="GGGGGrrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyyyrrrr" minDur="6" maxDur="6" />
+    <phase duration="39" state="rrrrrGGGG" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrrrryyyy" minDur="6" maxDur="6" />
+  </tlLogic>
+  <tlLogic id="cluster_10165922654_10165922655_10165922657_10165922659_#3more" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="GGGGGrrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyyyrrrr" minDur="6" maxDur="6" />
+    <phase duration="39" state="rrrrrGGGG" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrrrryyyy" minDur="6" maxDur="6" />
+  </tlLogic>
+  <tlLogic id="cluster_10165922660_10165922661_10165922662_10165922665_#3more" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="GGGGrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyyrrr" minDur="6" maxDur="6" />
+    <phase duration="39" state="rrrrGGG" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrrryyy" minDur="6" maxDur="6" />
+  </tlLogic>
+  <tlLogic id="cluster_10165986987_10165986988_10165986990_3977886187_#7more" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="GGGGGrrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyyyrrrr" minDur="6" maxDur="6" />
+    <phase duration="39" state="rrrrrGGGG" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrrrryyyy" minDur="6" maxDur="6" />
+  </tlLogic>
+  <tlLogic id="cluster_10173080158_10173080159_10173080162_10173080163_#4more" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="GGGGGrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyyyrrr" minDur="6" maxDur="6" />
+    <phase duration="39" state="rrrrrGGG" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrrrryyy" minDur="6" maxDur="6" />
+  </tlLogic>
+  <tlLogic id="cluster_10173080164_10173080165_10173080167_11070055768_#6more" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="GGGGGrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyyyrrr" minDur="6" maxDur="6" />
+    <phase duration="39" state="rrrrrGGG" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrrrryyy" minDur="6" maxDur="6" />
+  </tlLogic>
+  <tlLogic id="cluster_10173152532_10173152533_10173152536_10173152538_#1more" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="GGGrrrrrrGGgg" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyrrrrrryyyy" minDur="6" maxDur="6" />
+    <phase duration="39" state="rrrGGGGGGrrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrryyyyyyrrrr" minDur="6" maxDur="6" />
+  </tlLogic>
+  <tlLogic id="joinedS_cluster_10125227996_10125227997_10125227999_10166509670_#3more_cluster_10125228004_10166509669_12834723226" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="rrrrrrGGGggrrrrrrGGGggrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrrrrryyyyyrrrrrryyyyyrrr" minDur="6" maxDur="6" />
+    <phase duration="39" state="GGGGggrrrrrGGGGggrrrrrGGG" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyyyyrrrrryyyyyyrrrrryyy" minDur="6" maxDur="6" />
+  </tlLogic>
+  <tlLogic id="joinedS_cluster_10125228000_10125228001_10125228003_10125228007_#5more_cluster_10125228002_10125228006_10168547776_10168547777_#1more" programID="actuated" type="actuated" offset="0">
+    <phase duration="42" state="GGGggGGGGgrrrrGGGGrr" minDur="21" maxDur="63" />
+    <phase duration="3" state="yyyyyyyyyyrrrryyyyrr" minDur="3" maxDur="3" />
+    <phase duration="42" state="rrrrrrrrrrGGGGrrrrGG" minDur="21" maxDur="63" />
+    <phase duration="3" state="rrrrrrrrrryyyyrrrryy" minDur="3" maxDur="3" />
+  </tlLogic>
+  <tlLogic id="joinedS_cluster_10125228008_10125228010_10168547782_10168547783_#3more_cluster_10125228009_10168547781_10168547785_10168547786_#3more" programID="actuated" type="actuated" offset="0">
+    <phase duration="26" state="GGGGgrrrrrGGGggGGGrrrrrrrrrr" minDur="13" maxDur="39" />
+    <phase duration="3" state="yyyyyrrrrryyyyyyyyrrrrrrrrrr" minDur="3" maxDur="3" />
+    <phase duration="1" state="rrrrrrrrrrrrrrrrrrrrrrrrrrrr" minDur="1" maxDur="1" />
+    <phase duration="27" state="rrrrrGGGGGrrrrrrrrGGGGGrrrrr" minDur="14" maxDur="40" />
+    <phase duration="3" state="rrrrrGGGGGrrrrrrrryyyyyrrrrr" minDur="5" maxDur="5" />
+    <phase duration="27" state="rrrrrGGGGGrrrrrrrrrrrrrGGGGG" minDur="14" maxDur="40" />
+    <phase duration="3" state="rrrrryyyyyrrrrrrrrrrrrryyyyy" minDur="3" maxDur="3" />
+  </tlLogic>
+  <tlLogic id="joinedS_cluster_10125228011_10125228012_10125228014_10165986941_#5more_cluster_10125228013_10165986940_10165986943_10165986945_#1more" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="GGGggGGGGgrrrrrGGGGrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyyyyyyyyrrrrryyyyrrr" minDur="6" maxDur="6" />
+    <phase duration="39" state="rrrrrrrrrrGGGGGrrrrGGG" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrrrrrrrrryyyyyrrrryyy" minDur="6" maxDur="6" />
+  </tlLogic>
+  <tlLogic id="joinedS_cluster_10125228015_10171649185_10171649186_11140867101_#5more_cluster_10125228016_10171649187_10171649188_12834723245_#4more" programID="actuated" type="actuated" offset="0">
+    <phase duration="39" state="GGGrrrr" minDur="20" maxDur="58" />
+    <phase duration="6" state="yyyrrrr" minDur="6" maxDur="6" />
+    <phase duration="39" state="rrrGGGG" minDur="20" maxDur="58" />
+    <phase duration="6" state="rrryyyy" minDur="6" maxDur="6" />
+  </tlLogic>
+</additional>

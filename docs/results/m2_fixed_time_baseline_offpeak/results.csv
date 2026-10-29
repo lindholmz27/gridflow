@@ -1,2 +1,0 @@
-controller_name,profile_name,n_seeds,mean_avg_travel_time_s,std_avg_travel_time_s,mean_avg_waiting_time_s,std_avg_waiting_time_s,mean_avg_queue_length,std_avg_queue_length,mean_throughput_vehicles,std_throughput_vehicles,mean_avg_stops_per_vehicle,std_avg_stops_per_vehicle
-fixed_time,off_peak,3,784.3645320197044,34.47082997992128,708.5878489326765,34.69168243629761,0.09565624074851316,0.003918465923216154,203.0,0.0,9.354679802955665,0.42901473778800203

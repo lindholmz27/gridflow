@@ -6,6 +6,7 @@ from pathlib import Path
 
 import yaml
 
+from scenarios.build_actuated_programs import build_actuated_programs
 from scenarios.config import load_scenario, write_sumocfg
 from scenarios.demand import DemandProfile, generate_routes
 from scenarios.midtown_east.classify_edges import AVENUE_NAMES, CROSS_STREET_NAMES
@@ -16,6 +17,7 @@ NETWORK_PATH = SCENARIO_DIR / "network" / "net.net.xml"
 EDGE_GROUPS_PATH = SCENARIO_DIR / "edge_groups.yaml"
 DEMAND_DIR = SCENARIO_DIR / "demand"
 SCENARIO_YAML_PATH = SCENARIO_DIR / "scenario.yaml"
+ACTUATED_PROGRAMS_PATH = SCENARIO_DIR / "network" / "actuated_programs.xml"
 
 # Total vehicles/hour for the whole avenue category and whole cross-street category.
 # Split evenly across whichever distinct streets are actually present in
@@ -76,11 +78,15 @@ def build(seed_am_rush: int = 0, seed_off_peak: int = 1) -> None:
         generate_routes(
             NETWORK_PATH, edge_groups, profile, DEMAND_DIR / f"{profile.name}.rou.xml"
         )
+    build_actuated_programs(NETWORK_PATH, ACTUATED_PROGRAMS_PATH)
 
     scenario_data = {
         "name": "midtown_east",
         "network": NETWORK_PATH.relative_to(SCENARIO_YAML_PATH.parent).as_posix(),
         "step_length_s": 1.0,
+        "additional_files": [
+            ACTUATED_PROGRAMS_PATH.relative_to(SCENARIO_YAML_PATH.parent).as_posix()
+        ],
         "demand_profiles": {
             profile.name: {
                 "route_file": (DEMAND_DIR / f"{profile.name}.rou.xml")

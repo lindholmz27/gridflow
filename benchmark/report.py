@@ -205,7 +205,7 @@ def main() -> int:
     run.add_argument("--scenario", type=Path, required=True)
     run.add_argument("--profile", required=True)
     run.add_argument("--seeds", type=_parse_seeds, required=True)
-    run.add_argument("--controller", choices=("none", "fixed_time"), required=True)
+    run.add_argument("--controller", choices=("none", "fixed_time", "actuated"), required=True)
     run.add_argument("--out-dir", type=Path, required=True)
     args = parser.parse_args()
     factory: Callable[[], harness.Controller | None]
@@ -213,6 +213,10 @@ def main() -> int:
         from controllers.fixed_time import FixedTimeController
 
         factory = FixedTimeController
+    elif args.controller == "actuated":
+        from controllers.actuated import ActuatedController
+
+        factory = ActuatedController
     else:
         factory = lambda: None
     result = run_multi_seed(

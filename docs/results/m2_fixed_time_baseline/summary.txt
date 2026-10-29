@@ -1,1 +1,0 @@
-Profile am_rush: means across 3 seeds for fixed_time; spread is population standard deviation. fixed_time recorded average travel time (s) 1.28e+03 ± 18; average waiting time (s) 1.2e+03 ± 17.5; average queue length (vehicles per edge) 0.224 ± 0.00274; throughput (vehicles) 471 ± 1.41; average stops per vehicle 11 ± 0.178.

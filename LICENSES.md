@@ -11,3 +11,6 @@ Starting point only — verify before commercial use (see PROJECT_SPEC.md sectio
 | python-dotenv | BSD-3-Clause | |
 | matplotlib | PSF-based (BSD-style) | |
 | pytest | MIT | Dev/test only, not shipped. |
+| Gymnasium | MIT | RL environment API. |
+| Stable-Baselines3 | MIT | RL algorithms (PPO). |
+| PyTorch | BSD-3-Clause | Stable-Baselines3's backend. |

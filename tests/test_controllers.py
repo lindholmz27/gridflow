@@ -12,6 +12,7 @@ from controllers.fixed_time import FixedTimeController
 
 ROOT = Path(__file__).resolve().parents[1]
 NETWORK = ROOT / "scenarios" / "midtown_east" / "network" / "net.net.xml"
+ACTUATED_PROGRAMS = ROOT / "scenarios" / "midtown_east" / "network" / "actuated_programs.xml"
 
 
 @pytest.fixture
@@ -78,6 +79,31 @@ def test_fixed_time_preserves_native_program(simulation: ModuleType) -> None:
         assert light.getProgram(tls_id) == program
         seen.add(light.getPhase(tls_id))
     assert len(seen) > 1
+
+
+def test_fixed_time_forces_static_program_over_other_loaded_programs() -> None:
+    # Regression: loading an additional program (e.g. an "actuated" one, alongside the
+    # base static "0") makes SUMO activate whichever was loaded LAST by default — not
+    # necessarily "0" — for every traffic light, regardless of which controller a
+    # benchmark run intends to use. Confirmed against the real Midtown East network:
+    # with actuated_programs.xml loaded, every tls defaults to "actuated" before any
+    # controller.reset() runs at all. FixedTimeController must force "0" explicitly.
+    assert ACTUATED_PROGRAMS.is_file(), "run scenarios.build_actuated_programs first"
+    traci = _traci()
+    binary = Path(os.environ["SUMO_BIN"]) / "sumo"
+    traci.start([
+        str(binary), "-n", str(NETWORK), "-a", str(ACTUATED_PROGRAMS), "--no-step-log", "true",
+    ])
+    try:
+        light = traci.trafficlight
+        ids = list(light.getIDList())
+        assert all(light.getProgram(tls) == "actuated" for tls in ids), (
+            "test assumption broken: SUMO no longer defaults to the last-loaded program"
+        )
+        FixedTimeController().reset(ids)
+        assert all(light.getProgram(tls) == "0" for tls in ids)
+    finally:
+        traci.close()
 
 
 def test_minimum_green_and_full_clearance(simulation: ModuleType) -> None:

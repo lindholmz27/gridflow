@@ -1,2 +1,0 @@
-controller_name,profile_name,n_seeds,mean_avg_travel_time_s,std_avg_travel_time_s,mean_avg_waiting_time_s,std_avg_waiting_time_s,mean_avg_queue_length,std_avg_queue_length,mean_throughput_vehicles,std_throughput_vehicles,mean_avg_stops_per_vehicle,std_avg_stops_per_vehicle
-fixed_time,am_rush,3,1279.0242649153583,18.029773272096747,1197.8232903003313,17.484900985732335,0.22437725457636784,0.0027380682115777507,471.0,1.4142135623730951,10.965853987674867,0.17756563427663924
