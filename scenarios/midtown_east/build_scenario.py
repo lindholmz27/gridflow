@@ -24,9 +24,22 @@ ACTUATED_PROGRAMS_PATH = SCENARIO_DIR / "network" / "actuated_programs.xml"
 # edge_groups.yaml (built() does this), NOT per edge: OSM fragments streets into
 # very uneven edge counts (e.g. Park Avenue has far more edges here than Madison),
 # so per-edge weighting would silently overload whichever street is most fragmented.
+#
+# These rates were originally much higher (am_rush 800/280, off_peak 325/115) but
+# caused permanent gridlock: Park Avenue structurally carries most north-south
+# traffic in this network (verified: an extreme duarouter routing-cost penalty on
+# Park Ave edges could redirect only a small fraction of trips, proving there's no
+# complete alternative route to redistribute onto, not just a cost preference --
+# Madison/Lexington/3rd Ave are only partially connected within this OSM extract).
+# Benchmarked a range of levels directly (avg travel time / stops per vehicle);
+# there's a clear "knee" in the curve around avenue=300/cross=100 where travel
+# time jumps from ~220s to ~570s+ -- picked levels with margin below that:
+#   250/85 avenue/cross -> travel ~222s, ~3.9 stops/vehicle, throughput 150
+#   100/35 avenue/cross -> travel ~112s, ~2.1 stops/vehicle, throughput 65
+# (vs ~900s travel / ~9 stops at the original 800/280 and 325/115 rates)
 CATEGORY_RATES_VEH_PER_HOUR = {
-    "am_rush": {"avenue": 800.0, "cross_street": 280.0},
-    "off_peak": {"avenue": 325.0, "cross_street": 115.0},
+    "am_rush": {"avenue": 250.0, "cross_street": 85.0},
+    "off_peak": {"avenue": 100.0, "cross_street": 35.0},
 }
 
 
