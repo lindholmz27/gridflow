@@ -11,36 +11,56 @@ irreversible — all of it is easy to change.
 uv run uvicorn dashboard.backend.main:app --reload
 ```
 
-Then open **http://127.0.0.1:8000** in a browser. One real recording is already included
-(off_peak, actuated controller) and should be selected automatically. Controls: play/pause,
-scrub bar, speed dropdown, orbit/zoom with the mouse. Generate more recordings with
+Then open **http://127.0.0.1:8000** in a browser. Three real recordings are included:
+am_rush/actuated, off_peak/actuated, and off_peak/rl_ppo (the trained RL policy — pick it
+from the dropdown to actually see the ML controller driving, not just read about it in
+`docs/results/`). Controls: play/pause, scrub bar, speed dropdown (try 30x+, a full
+recording is ~1hr of simulated time), orbit/zoom with the mouse. Generate more with
 `uv run python -m benchmark.recorder --scenario scenarios/midtown_east/scenario.yaml --profile <am_rush|off_peak> --controller <none|fixed_time|actuated> --out recordings/midtown_east/<name>.jsonl.gz`
-(the RL controller isn't wired into that CLI yet — see `controllers/rl.py` if you want one from it).
+(the RL controller isn't wired into that CLI yet — see the inline script in recent commits,
+or `controllers/rl.py`, for the pattern).
 
 ## Worth a real look
 
-1. **Traffic is heavily concentrated on Park Avenue — a real OSM data gap, not a bug I can
-   patch.** You noticed this directly in the dashboard. Verified via real recording data:
-   Park Ave carries ~12x the vehicle-time of any other street. Root cause, confirmed by
-   direct investigation (not guessed): this OSM extract only has 3 way segments tagged
-   "Madison Avenue" and 3 tagged "3rd Avenue" within the bounding box, vs. 17 for "Park
-   Avenue" — Park Ave is simply the most completely-mapped north-south corridor here, so
-   `duarouter`'s shortest-path routing funnels most north-south trips through it regardless
-   of where they start. This is NOT the origin-balancing bug I fixed earlier (that's
-   confirmed still working — trip origins ARE balanced; it's the actual *routes* that
-   concentrate). I tested SUMO's standard fix for exactly this situation
-   (`--weights.random-factor`, which perturbs routing weights so vehicles don't all pick the
-   literal same shortest path) and it had **no effect** — there's no genuine alternate route
-   to randomize into, Park Ave is structurally the only complete option for many trips. Real
-   options if you want this fixed rather than just understood: (a) accept it — real cities do
-   have dominant arterials, just not usually this extreme; (b) try a different/wider OSM
-   bounding box to see if Madison/3rd have better tagging elsewhere; (c) have me engineer
-   explicit via-points to force demand onto the other avenues even when it's not the literal
-   shortest path (more code, somewhat artificial); (d) contribute the missing tags to OSM
-   itself (out of scope for this project, but it's a real, fixable upstream data gap if this
-   area matters to you beyond this one portfolio piece).
+1. **RESOLVED — Park Avenue was in permanent gridlock, not just heavily used.** You
+   spotted a cluster of vehicles that visibly never moved. Verified with raw data: one
+   vehicle was present for 7151s (~2 simulated hours), stopped 98% of the time. Root cause
+   investigation (full detail in commit history): confirmed no lane-count bottleneck (Park
+   Ave is a consistent 3 lanes throughout), and confirmed — by testing an essentially
+   infinite `duarouter` routing-cost penalty on every Park Ave edge — that this isn't a
+   routing-*preference* problem at all: even at that extreme, only 1 of 5 Park Ave segments
+   in a representative route could be avoided. Park Ave is structurally required for most
+   north-south trips (OSM only tags 3 way segments each for Madison/3rd Ave vs. 17 for Park
+   Ave in this extract — see item 2 below, still true), so no routing-weight trick could
+   redistribute the load. **Fix applied**: lowered demand to a level benchmarked to stay
+   below the capacity "knee" (travel time jumps from ~220s to ~570s+ right around
+   avenue=300/cross=100 veh/hr) — am_rush 250/85 veh/hr (was 800/280), off_peak 100/35 (was
+   325/115). Real effect: longest-lived vehicle now 574s vs. 7151s. All recordings and
+   `docs/results/` regenerated at the corrected level. If you want MORE traffic volume than
+   this back (it's noticeably lighter now), the real fix would be item 2 below — patching
+   the actual network connectivity gaps — not just raising demand again.
 
-2. **Fixed-time baseline may lack signal coordination, not just be "busy."** Real benchmark
+2. **The underlying OSM data gap behind item 1 is still there, just no longer triggering
+   gridlock.** This extract only tags 3 way segments "Madison Avenue" and 3 "3rd Avenue" vs.
+   17 "Park Avenue" — a real upstream OSM completeness gap in this specific bounding box, not
+   something in my pipeline. Options if you want the underlying map data itself improved
+   (not just the demand symptom treated): (a) leave it, the demand fix above keeps things
+   usable; (b) try a different/wider OSM bounding box to see if Madison/3rd have better
+   tagging elsewhere; (c) have me patch the network's actual missing lane-connections
+   directly (bigger, riskier surgery on data that's already been through several fix rounds);
+   (d) contribute the missing tags to OSM itself (out of scope for this project, but a real,
+   fixable gap if this area matters beyond this one portfolio piece).
+
+3. **RL model is now evaluated on a different demand level than it was trained on.** The
+   trained policy (`training/models/ppo_off_peak.zip`) was trained before this session's
+   demand-rate fix, at the old (much heavier) off_peak rate. The `docs/results/m4_*`
+   comparison and the `rl_ppo` dashboard recording now run it against the NEW, lighter
+   demand — a real distribution-shift mismatch, not a new bug. Current real result: RL is
+   worse than both fixed-time and actuated at this new demand level (53.7% worse travel time
+   than actuated). If you want a fair RL comparison, it needs retraining at the current
+   demand: `uv run python training/train.py --total-timesteps 150000` (~9 min).
+
+4. **Fixed-time baseline may lack signal coordination, not just be "busy."** Real benchmark
    numbers (`docs/results/m3_fixed_time_vs_actuated/`) show ~7.7-9.2 stops per vehicle for trips
    that are mostly a few blocks long, and this barely improves even at off-peak demand (60%
    less volume only dropped stops a little). Individual signal cycles look reasonable (90s, ~43%
@@ -56,7 +76,7 @@ scrub bar, speed dropdown, orbit/zoom with the mouse. Generate more recordings w
    over fixed-time — about 5-6% lower travel/waiting time on am_rush, mostly within noise on
    off_peak — consistent with "coordination, not per-signal tuning, is the bigger gap."
 
-3. **RL design choices** (`docs/rl_design.md`) — observation encoding, reward function
+5. **RL design choices** (`docs/rl_design.md`) — observation encoding, reward function
    (`-waiting time`, PROJECT_SPEC's own suggestion), action space (padded/clipped for
    heterogeneous intersections), decision interval (10s), and algorithm (PPO). All explained
    with reasoning in that doc. The biggest judgment call: training a **shared-policy VecEnv**
@@ -64,7 +84,7 @@ scrub bar, speed dropdown, orbit/zoom with the mouse. Generate more recordings w
    PettingZoo-based multi-agent setup — simpler, uses only Gymnasium+SB3, but less
    sophisticated than true multi-agent coordination learning if you want that later.
 
-4. **M6 dashboard: backend + a "plain" Three.js frontend both built, and already iterated on
+6. **M6 dashboard: backend + a "plain" Three.js frontend both built, and already iterated on
    your feedback once.** Built with plain Three.js (CDN, no build step) since that was the
    lower-commitment of the two spec-listed options — if you want it redone in
    React/react-three-fiber instead, that's still on the table, this isn't locked in. After
@@ -74,7 +94,7 @@ scrub bar, speed dropdown, orbit/zoom with the mouse. Generate more recordings w
    environment) — every visual judgment here is yours, not verified by me beyond "the API
    returns correct data and the JS has no syntax errors."
 
-5. **A dependency resolved to something that looked like a supply-chain red flag.**
+7. **A dependency resolved to something that looked like a supply-chain red flag.**
    `uv add fastapi uvicorn` pulled in a `starlette` version whose `TestClient` demands a
    package called `httpx2` (not the well-known `httpx`). Claude Code's own permission system
    blocked me from installing it. I did not try to work around that block — instead I tested
@@ -84,21 +104,22 @@ scrub bar, speed dropdown, orbit/zoom with the mouse. Generate more recordings w
 
 ## Smaller things, fine as defaults but flagged
 
-6. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly
+8. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly
    after opening (a FOX/X11 toolkit issue with this XQuartz/macOS combination, not a config
    problem I could fix by retrying). `scripts/plot_snapshot.py` is a working substitute
    (static images, no GUI needed) and is what I used for all visual verification. If you want
    the real GUI tools working, that's a separate debugging session — not blocking anything.
 
-7. **Demand profile numbers** (`scenarios/midtown_east/build_scenario.py`,
-   `CATEGORY_RATES_VEH_PER_HOUR`): am_rush 800/280 veh/hr (avenue/cross-street), off_peak
-   325/115 — these were your own confirmed defaults from earlier in the session, unchanged.
-   ~44-47% of randomly-sampled trips don't find a valid route (normal for a one-way grid with
-   uniform random OD sampling — SUMO's own `--ignore-errors` convention exists for exactly
-   this), so actual simulated vehicle counts are lower than the generated trip counts
-   (598 of 1350 for am_rush, 259 of 551 for off_peak).
+9. **Demand profile numbers** (`scenarios/midtown_east/build_scenario.py`,
+   `CATEGORY_RATES_VEH_PER_HOUR`): am_rush 250/85 veh/hr, off_peak 100/35 — lowered from the
+   original 800/280 and 325/115 to fix the gridlock in item 1 above; this superseded your
+   earlier-confirmed defaults. ~44-47% of randomly-sampled trips still don't find a valid
+   route (normal for a one-way grid with uniform random OD sampling — SUMO's own
+   `--ignore-errors` convention exists for exactly this), so actual simulated vehicle counts
+   are lower than the generated trip counts (196 of ~350 for am_rush, 85 of ~150 for
+   off_peak, roughly).
 
-8. **M2/M3 fixed-time vs. actuated comparison was wrong on the first attempt, now fixed.**
+10. **M2/M3 fixed-time vs. actuated comparison was wrong on the first attempt, now fixed.**
    Loading the actuated-control additional-file into the scenario made SUMO default to it
    for *every* controller (including the fixed-time baseline), silently making the
    "comparison" compare actuated against itself. Found via exact-duplicate result values,
@@ -106,21 +127,16 @@ scrub bar, speed dropdown, orbit/zoom with the mouse. Generate more recordings w
    regression test. The corrected comparison is in `docs/results/m3_fixed_time_vs_actuated/`
    — any numbers mentioned mid-session before this fix landed should be disregarded.
 
-9. **RL training (M4) ran during this session, and the honest result is RL loses to both
-   baselines right now.** A bounded 159,744-timestep PPO run on off_peak (chosen over
-   am_rush for more training episodes within a reasonable unsupervised time budget — ~9
-   minutes wall clock; see `docs/rl_design.md`'s "Training scope" section). Real 3-way
-   comparison in `docs/results/m4_rl_vs_baselines_off_peak/`: RL is 16-24% *worse* than both
-   fixed-time and actuated on travel time, waiting time, and queue length, but does achieve
-   the lowest stops-per-vehicle of the three. This is expected and not a failure — this is a
-   genuinely undertrained policy (no hyperparameter tuning, a fraction of the timesteps a
-   real training run would use), and the project's own stated value is honest reporting over
-   hype (PROJECT_SPEC.md section 7: "If tuned fixed timing matches RL... that is a valid and
-   useful result"). Model saved to `training/models/ppo_off_peak.zip`,
-   `controllers/rl.py` wraps it as a standard Controller for benchmarking. Natural next step
-   if you want a real (not just proof-of-concept) comparison: a much longer training run,
-   possibly with reward-shaping or hyperparameter adjustments — `training/train.py --total-timesteps N`
-   is the entry point.
+11. **RL training (M4) ran during this session — honest result, RL currently loses to both
+   baselines (see item 3 above for why: it's now evaluated on a different, lighter demand
+   level than it trained on).** A bounded 159,744-timestep PPO run (~9 minutes wall clock;
+   see `docs/rl_design.md`'s "Training scope" section) — not a failure, a genuinely
+   undertrained proof-of-concept, consistent with the project's stated preference for honest
+   reporting over hype (PROJECT_SPEC.md section 7). Current numbers (post demand-fix) are in
+   `docs/results/m4_rl_vs_baselines_off_peak/`. Model at `training/models/ppo_off_peak.zip`,
+   `controllers/rl.py` wraps it as a standard Controller. Natural next step for a real (not
+   proof-of-concept) comparison: retrain at the current demand level and for longer —
+   `training/train.py --total-timesteps N` is the entry point.
 
 ## Bugs found and fixed along the way (no decision needed, just FYI)
 
@@ -146,15 +162,16 @@ scrub bar, speed dropdown, orbit/zoom with the mouse. Generate more recordings w
 - **M3 (actuated classic-adaptive controller):** complete, real comparison run.
 - **M4 (RL):** environment, training script, and a trained model all working end-to-end;
   design explained in `docs/rl_design.md`. Honest result: underperforms both baselines with
-  this bounded training budget (see item 9 above). Not yet tuned — a real next step, not a
-  dead end.
-- **M5 (recording):** complete (`benchmark/recorder.py`). One real recording included
-  (`recordings/midtown_east/off_peak_actuated_seed0.jsonl.gz`) so the dashboard has
-  something to show immediately.
-- **M6 (dashboard):** backend and frontend both built and running (item 4 above) — you've
-  looked at it once already and given feedback (traffic concentration explained in item 1;
-  visual clarity addressed with wider roads/labels/better signals). Still open: whether you
-  want a React/r3f rewrite, and whatever you find on your next look.
+  this bounded training budget, now at a demand level it wasn't trained on (items 1, 3, 11
+  above). Not yet tuned — a real next step, not a dead end.
+- **M5 (recording):** complete (`benchmark/recorder.py`). Three real recordings included
+  (am_rush/actuated, off_peak/actuated, off_peak/rl_ppo) so the dashboard has real baseline
+  AND real ML-controller traffic to show immediately.
+- **M6 (dashboard):** backend and frontend both built and running — you've looked at it
+  several times already and given feedback through multiple fix rounds: invisible roads (a
+  real triangle-winding bug), too-slow playback (a real speed-calculation issue), per-lane
+  detail/vehicle trails/signal-connector lines, and the gridlock root-cause investigation
+  that led to the demand fix (item 1). Still open: whether you want a React/r3f rewrite.
 - **M7 (portfolio polish):** not started. `docs/NEEDS_YOUR_INPUT.md` (this file) and
   `docs/results/` are the closest thing to a findings write-up so far; a real README/portfolio
   narrative pulling these together is still open.
