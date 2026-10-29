@@ -1,0 +1,12 @@
+name: midtown_east
+network: network/net.net.xml
+step_length_s: 1.0
+demand_profiles:
+  am_rush:
+    route_file: demand/am_rush.rou.xml
+    duration_s: 3600
+    warmup_s: 900
+  off_peak:
+    route_file: demand/off_peak.rou.xml
+    duration_s: 3600
+    warmup_s: 900

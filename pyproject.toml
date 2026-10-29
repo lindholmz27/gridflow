@@ -1,0 +1,21 @@
+[project]
+name = "gridflow"
+version = "0.1.0"
+description = "ML traffic signal optimization: SUMO simulation, RL controllers, benchmark harness, 3D replay dashboard."
+authors = [
+    { name = "Zach", email = "lindholmz27@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.3",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+markers = ["slow: real SUMO runs against the Midtown East network (not fast unit tests)"]
