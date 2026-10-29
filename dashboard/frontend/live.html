@@ -101,7 +101,7 @@ function seeded(x,z,salt=0) {
   n = Math.imul(n ^ (n >>> 13),1274126177);
   return ((n ^ (n >>> 16)) >>> 0)/4294967296;
 }
-function CityInstances({items,windows=false}) {
+function CityInstances({items,windows=false,opacity=1}) {
   const ref = useRef();
   useEffect(() => {
     const dummy = new THREE.Object3D(), color = new THREE.Color();
@@ -116,7 +116,7 @@ function CityInstances({items,windows=false}) {
   },[items]);
   return <instancedMesh ref={ref} args={[null,null,items.length]}>
     <boxGeometry args={[1,1,1]}/>
-    {windows ? <meshBasicMaterial toneMapped={false}/> : <meshStandardMaterial roughness={.9} metalness={.08}/>}
+    {windows ? <meshBasicMaterial toneMapped={false}/> : <meshStandardMaterial roughness={.9} metalness={.08} transparent={opacity<1} opacity={opacity} depthWrite={opacity>=1}/>}
   </instancedMesh>;
 }
 const Network = React.memo(function Network({network,center}) {
@@ -202,7 +202,7 @@ const Network = React.memo(function Network({network,center}) {
   return <group>{roads.map(road => <mesh key={road.id} geometry={road.geometry}>
     {/* SUMO lane winding varies; both faces must remain visible from the orbit camera. */}
     <meshStandardMaterial color={road.color} roughness={.96} side={THREE.DoubleSide}/>
-  </mesh>)}<CityInstances items={details.curbs}/><CityInstances items={details.markings}/><CityInstances items={details.buildings}/><CityInstances items={details.windows} windows/>{labels.map(label => <StreetLabel key={label.name} {...label}/>)}</group>;
+  </mesh>)}<CityInstances items={details.curbs}/><CityInstances items={details.markings}/><CityInstances items={details.buildings} opacity={.55}/><CityInstances items={details.windows} windows/>{labels.map(label => <StreetLabel key={label.name} {...label}/>)}</group>;
 });
 function StreetLabel({name,position}) {
   const texture = useMemo(() => {
