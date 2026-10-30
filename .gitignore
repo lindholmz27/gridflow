@@ -9,3 +9,7 @@ training/models/*
 !training/models/.gitkeep
 *.egg-info/
 *_preview.sumocfg
+# Raw Geofabrik regional extracts used to crop a scenario's OSM data locally (avoids
+# live Overpass API queries, which proved unreliable -- see commit history). ~1.8GB,
+# never needed in version control; only the cropped per-scenario .osm.xml is committed.
+scenarios/*/network/geofabrik/
