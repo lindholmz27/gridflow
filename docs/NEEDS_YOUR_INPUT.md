@@ -241,9 +241,26 @@ if you want `/live.html` to become the default instead of a second option.
       no off-peak in Midtown" instinct. A real curriculum ablation needs am_rush (or the
       post-bbox-rebuild higher-demand network) specifically because it has enough traffic
       for SafetyGate to not be the dominant constraint on outcomes.
-    - **Currently re-running the same matched pair on am_rush** (`ppo_am_rush_curriculum
-      .zip` / `ppo_am_rush_no_curriculum.zip`, same methodology) for a comparison that can
-      actually distinguish curriculum's effect — results land in a later item once done.
+    - **Update: the am_rush rerun landed — real, distinguishable numbers this time**
+      (`docs/results/m6_rl_curriculum_vs_baselines_am_rush/`). Unlike off_peak, am_rush
+      has enough traffic for SafetyGate to not dominate the outcome, so this one actually
+      tests something:
+      - **Both new am_rush models substantially beat fixed_time** (170.9s/179.2s travel
+        time vs. fixed_time's 225.0s — roughly 20-24% better), real confirmation that
+        training works at this demand level. Both still lose to `actuated` (114.0s) —
+        RL hasn't caught the simple adaptive baseline at either demand level tested so far.
+      - **Curriculum came out numerically *worse* than no-curriculum this time**
+        (179.2s vs. 170.9s travel time, ~5% gap) — the opposite of the hypothesis. Flagging
+        the honest limit of this result rather than overstating it either way: that 5% gap
+        is smaller than curriculum's own spread across the 3 *evaluation* seeds (±8.8s vs.
+        no-curriculum's tight ±0.9s) — meaning the curriculum-trained policy was also
+        noticeably less consistent across different traffic realizations, not just
+        numerically behind. Both models were trained with a single fixed training seed
+        each (not multiple independent training runs), so this is a real, honest data
+        point but not strong enough to conclude curriculum actively hurts — only that it
+        didn't show the hoped-for benefit in this one run, and came out less stable.
+        A confident answer either way would need several independent training seeds per
+        configuration, not just several evaluation seeds of the same trained policy.
 
 17. **Live Training now has a manual, mid-session demand dial** (per your request to
     adjust traffic for "different times of day" rather than just the two fixed presets) —
