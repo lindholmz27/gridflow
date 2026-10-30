@@ -90,7 +90,7 @@ def test_scenarios(server: _LiveServer) -> None:
 
 def test_network(server: _LiveServer) -> None:
     network = server.get_json("/api/scenarios/midtown_east/network")
-    assert len(network["edges"]) == 61
+    assert len(network["edges"]) == 124
     assert len(network["bounds"]) == 4
     for edge in network["edges"]:
         assert edge["id"]
@@ -103,7 +103,7 @@ def test_network(server: _LiveServer) -> None:
                 assert len(point) == 2
     named = {e["name"] for e in network["edges"] if e["name"]}
     assert "Park Avenue" in named
-    assert len(network["tls"]) == 13
+    assert len(network["tls"]) == 30
     xmin, ymin, xmax, ymax = network["bounds"]
     for tls in network["tls"]:
         assert tls["id"]

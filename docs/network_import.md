@@ -1,6 +1,12 @@
-# Midtown East network import
+# Midtown East network import (legacy — superseded by v2)
 
-Source: OpenStreetMap, fetched via `osmGet.py` for the bounding box covering Madison Ave to 3rd Ave, 50th St to 57th St (padded ~0.001° for safe `netconvert` clipping). Built with `scenarios/midtown_east/network/build_network.sh`.
+**This network has been archived.** It's the one built by the process below, but it now
+lives at `scenarios/midtown_east_legacy/`, not `scenarios/midtown_east/` — that name was
+promoted to the wider network built in `docs/network_import_v2.md` (fixes the Madison/3rd
+Ave demand starvation this network has, documented below). Kept for comparison; not used
+by current training or the dashboard.
+
+Source: OpenStreetMap, fetched via `osmGet.py` for the bounding box covering Madison Ave to 3rd Ave, 50th St to 57th St (padded ~0.001° for safe `netconvert` clipping). Built with `scenarios/midtown_east_legacy/network/build_network.sh`.
 
 ## Why each netconvert flag is there
 

@@ -17,7 +17,7 @@ uv run python -m scenarios.midtown_east.classify_edges --network scenarios/midto
 uv run python -m scenarios.midtown_east.build_scenario
 ```
 
-See `docs/network_import.md` for how the network itself was built from OpenStreetMap (`scenarios/midtown_east/network/build_network.sh`), and `scripts/plot_snapshot.py` for a quick visual check of generated traffic.
+See `docs/network_import_v2.md` for how the active network itself was built from OpenStreetMap (`scenarios/midtown_east/network/build_network.sh`; `docs/network_import.md` covers the original, narrower network, now archived at `scenarios/midtown_east_legacy/`), and `scripts/plot_snapshot.py` for a quick visual check of generated traffic.
 
 ## Status
 

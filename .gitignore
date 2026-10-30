@@ -5,8 +5,17 @@ __pycache__/
 .DS_Store
 recordings/*
 !recordings/.gitkeep
+!recordings/midtown_east/
+!recordings/midtown_east/am_rush_actuated_seed0.jsonl.gz
+!recordings/midtown_east/off_peak_actuated_seed0.jsonl.gz
+!recordings/midtown_east/off_peak_rl_ppo_seed0.jsonl.gz
 training/models/*
 !training/models/.gitkeep
+!training/models/ppo_off_peak.zip
+# Local-only archive of pre-v2-network artifacts (different TLS count = incompatible
+# observation/action space; kept on disk for before/after comparison, not version control).
+training/models_legacy_13tls/
+recordings_legacy_13tls/
 *.egg-info/
 *_preview.sumocfg
 # Raw Geofabrik regional extracts used to crop a scenario's OSM data locally (avoids

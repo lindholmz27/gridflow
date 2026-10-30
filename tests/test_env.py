@@ -40,9 +40,9 @@ def env(scenario: ScenarioConfig):
 def test_reset(env: TrafficSignalVecEnv) -> None:
     obs = env.reset()
     traci = _traci()
-    assert env.num_envs == len(traci.trafficlight.getIDList()) == 13
-    assert env.MAX_GREEN_PHASES == 3
-    assert env.MAX_LINKS == 28
+    assert env.num_envs == len(traci.trafficlight.getIDList()) == 30
+    assert env.MAX_GREEN_PHASES == 4
+    assert env.MAX_LINKS == 33
     assert obs.shape == (env.num_envs, env.MAX_LINKS + env.MAX_GREEN_PHASES + 1)
     assert np.isfinite(obs).all()
     assert all(env.observation_space.contains(row) for row in obs)

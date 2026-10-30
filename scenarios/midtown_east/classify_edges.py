@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 AVENUE_NAMES = {"Madison Avenue", "Park Avenue", "Lexington Avenue", "3rd Avenue"}
 CROSS_STREET_NAMES = {
+    "East 49th Street",
     "East 50th Street",
     "East 51st Street",
     "East 52nd Street",
@@ -18,6 +19,7 @@ CROSS_STREET_NAMES = {
     "East 55th Street",
     "East 56th Street",
     "East 57th Street",
+    "East 58th Street",
 }
 
 

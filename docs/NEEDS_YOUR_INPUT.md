@@ -287,6 +287,50 @@ if you want `/live.html` to become the default instead of a second option.
       took effect on the very next frame, vehicle count climbed from 1 to 18 over the
       following frames at a 1.5x rate change) and through the actual browser slider.
 
+18. **Promoted `midtown_east_v2` to replace `midtown_east` outright, per your "move forward
+    with v2 and replace whatever needs upgrading."** This is a much bigger network than
+    before: 30 signalized intersections and 124 edges, up from 13 and 61. The old scenario
+    is archived, not deleted, at `scenarios/midtown_east_legacy/` (its internal
+    `scenario.yaml` name was changed to `midtown_east_legacy` too, so it doesn't collide
+    with the promoted one in the dashboard's scenario picker) in case you want a direct
+    before/after comparison later.
+    - Found and fixed two gaps in codex's v2 build that had no test coverage pointing at
+      them: the scenario package was missing `__init__.py` (import worked anyway since
+      `scenarios/` itself isn't a namespace package requiring it at every level, but added
+      for consistency with every other scenario) and `network/build_network.sh` (the
+      original network's own rebuild script, documenting the exact `netconvert` invocation,
+      had no v2 equivalent — added one from `docs/network_import_v2.md`'s documented flags).
+    - Every place that hardcoded the old network's shape needed updating, and I verified
+      each new number directly against the network rather than guessing: `tests/test_env.py`
+      (TLS count 13→30, `MAX_GREEN_PHASES` 3→4, `MAX_LINKS` 28→33), `tests/test_dashboard_
+      backend.py` (edges 61→124, tls 13→30), `tests/test_classify_edges.py` (the
+      `CROSS_STREET_NAMES` fixture now includes East 49th/58th). Full suite green after:
+      117 passed + 4 slow passed (1 still skipped — see below).
+    - All previously-trained models and recordings are now structurally incompatible, not
+      just stale — a different TLS count means a different observation/action space shape,
+      so the old `.zip` policies can't even load against this network. Archived (not
+      deleted) to `training/models_legacy_13tls/` and `recordings_legacy_13tls/midtown_east/`.
+      Retraining a baseline model and regenerating the dashboard's recordings against the
+      new network was in progress as this was written; see the top of this file or ask me
+      for current status if picking this up mid-session.
+    - **Scope call, not yet run:** I did not redo the M5/M6 curriculum-vs-no-curriculum
+      ablation studies (items 15/16 above) at full scale (150k-1M timesteps each) against
+      the bigger network — those were a specific investigative deep-dive already answered
+      once, and redoing them full-scale on a 30-TLS network is a much larger compute ask
+      than just getting a working baseline model. Say so if you want them rerun.
+    - **Retraining finished; honest result, consistent with item 11's finding but a bigger
+      gap this time.** Trained fresh `ppo_off_peak.zip`/`ppo_am_rush.zip` (245,760 timesteps
+      each, ~19 min, default mastery-gated curriculum) and reran a real 3-seed comparison
+      against fixed_time/actuated — results in `docs/results/m8_v2_network_off_peak/` and
+      `docs/results/m8_v2_network_am_rush/`. RL still loses to both baselines, now by more:
+      67-92% worse than actuated on avg waiting/travel time/queue length, versus ~54-74%
+      worse on the old, smaller network. Not a regression in the code — a harder learning
+      problem (30 intersections sharing one policy instead of 13, `MAX_LINKS` 28→33,
+      `MAX_GREEN_PHASES` 3→4) given the same training budget as before is relatively more
+      undertrained, not less. Regenerated the dashboard's `off_peak_rl_ppo_seed0.jsonl.gz`
+      recording with the new model so the "Recorded Replay" tab shows real (if still
+      undertrained) RL behavior rather than stale data from the old network.
+
 ## Smaller things, fine as defaults but flagged
 
 8. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly

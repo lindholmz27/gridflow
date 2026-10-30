@@ -46,10 +46,10 @@ every avenue now has several hundred meters of real length rather than two of th
 barely more than a single block.
 
 Side effects of the wider box, both neutral-to-positive: the network now has 124 edges
-and 31 signalized intersections (up from a smaller count on the old network — this is a
-meaningfully bigger network), and captures 2 more cross streets than intended (East 49th
-and East 58th, pulled in at the wider box's diagonal corners) alongside the original
-50th-57th.
+and 30 signalized intersections (verified directly via `sumolib`, up from 61 edges and 13
+intersections on the old network — this is a meaningfully bigger network, not just a
+wider one), and captures 2 more cross streets than intended (East 49th and East 58th,
+pulled in at the wider box's diagonal corners) alongside the original 50th-57th.
 
 ## netconvert flags
 
@@ -83,8 +83,10 @@ extract, not import bugs. Not independently re-investigated street-by-street thi
 given the strong resemblance to the original's own accepted result at a comparable
 count; worth a closer look only if a specific one turns out to matter for routing later.
 
-## Not yet done as of this network build
+## Update: promoted to replace `midtown_east`
 
 Demand generation (edge classification, route files, actuated programs, scenario.yaml)
-is a separate, later step — see `docs/NEEDS_YOUR_INPUT.md` for current status. This
-network itself has not yet been used for any training or benchmark run.
+is done — see `scenarios/comprehensive_demand.py` and `docs/NEEDS_YOUR_INPUT.md` item 18.
+This scenario has since been promoted: it now lives at `scenarios/midtown_east/` (this
+doc's filename is the only thing still saying "v2"), and the original network this doc
+describes building is archived at `scenarios/midtown_east_legacy/`.

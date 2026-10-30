@@ -9,6 +9,7 @@ import yaml
 from scenarios.build_actuated_programs import build_actuated_programs
 from scenarios.config import load_scenario, write_sumocfg
 from scenarios.demand import DemandProfile, generate_routes
+from scenarios.comprehensive_demand import generate_comprehensive_trips
 from scenarios.midtown_east.classify_edges import AVENUE_NAMES, CROSS_STREET_NAMES
 
 
@@ -19,24 +20,6 @@ DEMAND_DIR = SCENARIO_DIR / "demand"
 SCENARIO_YAML_PATH = SCENARIO_DIR / "scenario.yaml"
 ACTUATED_PROGRAMS_PATH = SCENARIO_DIR / "network" / "actuated_programs.xml"
 
-# Total vehicles/hour for the whole avenue category and whole cross-street category.
-# Split evenly across whichever distinct streets are actually present in
-# edge_groups.yaml (built() does this), NOT per edge: OSM fragments streets into
-# very uneven edge counts (e.g. Park Avenue has far more edges here than Madison),
-# so per-edge weighting would silently overload whichever street is most fragmented.
-#
-# These rates were originally much higher (am_rush 800/280, off_peak 325/115) but
-# caused permanent gridlock: Park Avenue structurally carries most north-south
-# traffic in this network (verified: an extreme duarouter routing-cost penalty on
-# Park Ave edges could redirect only a small fraction of trips, proving there's no
-# complete alternative route to redistribute onto, not just a cost preference --
-# Madison/Lexington/3rd Ave are only partially connected within this OSM extract).
-# Benchmarked a range of levels directly (avg travel time / stops per vehicle);
-# there's a clear "knee" in the curve around avenue=300/cross=100 where travel
-# time jumps from ~220s to ~570s+ -- picked levels with margin below that:
-#   250/85 avenue/cross -> travel ~222s, ~3.9 stops/vehicle, throughput 150
-#   100/35 avenue/cross -> travel ~112s, ~2.1 stops/vehicle, throughput 65
-# (vs ~900s travel / ~9 stops at the original 800/280 and 325/115 rates)
 CATEGORY_RATES_VEH_PER_HOUR = {
     "am_rush": {"avenue": 250.0, "cross_street": 85.0},
     "off_peak": {"avenue": 100.0, "cross_street": 35.0},
@@ -88,9 +71,34 @@ def build(seed_am_rush: int = 0, seed_off_peak: int = 1) -> None:
     )
     DEMAND_DIR.mkdir(parents=True, exist_ok=True)
     for profile in profiles:
-        generate_routes(
-            NETWORK_PATH, edge_groups, profile, DEMAND_DIR / f"{profile.name}.rou.xml"
-        )
+        with tempfile.TemporaryDirectory(prefix="gridflow-merged-demand-") as temporary:
+            weighted = Path(temporary) / "weighted.rou.xml"
+            comprehensive = Path(temporary) / "comprehensive.rou.xml"
+            generate_routes(NETWORK_PATH, edge_groups, profile, weighted)
+            generate_comprehensive_trips(
+                NETWORK_PATH, edge_groups, profile.duration_s, profile.warmup_s,
+                profile.seed, comprehensive,
+            )
+            root = ET.Element("routes")
+            vehicles = [
+                vehicle
+                for path in (comprehensive, weighted)
+                for vehicle in ET.parse(path).getroot().findall("vehicle")
+            ]
+            # Both sources reuse IDs; merge in SUMO departure order and assign unique IDs.
+            vehicles.sort(key=lambda vehicle: float(vehicle.attrib["depart"]))
+            for index, vehicle in enumerate(vehicles):
+                vehicle.set("id", str(index))
+                root.append(vehicle)
+            ET.indent(root)
+            ET.ElementTree(root).write(
+                DEMAND_DIR / f"{profile.name}.rou.xml",
+                encoding="utf-8", xml_declaration=True,
+            )
+            print(
+                f"{profile.name}: comprehensive={len(ET.parse(comprehensive).getroot().findall('vehicle'))}, "
+                f"weighted={len(ET.parse(weighted).getroot().findall('vehicle'))}"
+            )
     build_actuated_programs(NETWORK_PATH, ACTUATED_PROGRAMS_PATH)
 
     scenario_data = {

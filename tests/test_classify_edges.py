@@ -35,6 +35,7 @@ def test_classify_real_network() -> None:
 
 def test_cross_street_names() -> None:
     assert CROSS_STREET_NAMES == {
-        "East 50th Street", "East 51st Street", "East 52nd Street", "East 53rd Street",
-        "East 54th Street", "East 55th Street", "East 56th Street", "East 57th Street",
+        "East 49th Street", "East 50th Street", "East 51st Street", "East 52nd Street",
+        "East 53rd Street", "East 54th Street", "East 55th Street", "East 56th Street",
+        "East 57th Street", "East 58th Street",
     }

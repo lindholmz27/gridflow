@@ -27,12 +27,12 @@ Intersections have different numbers of phases and controlled lanes. A shared po
 fixed-size space, so observations/actions are padded to the network-wide maximum (a standard
 parameter-sharing MARL technique):
 
-- `MAX_GREEN_PHASES`: the largest number of *green* phases any intersection has (measured: 3,
-  across the 13 signalized intersections in the real Midtown East network — one has 3, the rest
-  have 1-2). Transition phases (yellow/all-red) are excluded: `SafetyGate.request_phase_change`
+- `MAX_GREEN_PHASES`: the largest number of *green* phases any intersection has (measured: 4,
+  across the 30 signalized intersections in the real Midtown East network — most have 1-2).
+  Transition phases (yellow/all-red) are excluded: `SafetyGate.request_phase_change`
   only ever accepts a green target, so the action space only needs to represent green choices.
 - `MAX_LINKS`: the largest number of controlled links (positions in a signal's state string,
-  e.g. `"GrGr"` has 4) any intersection has (measured: 28).
+  e.g. `"GrGr"` has 4) any intersection has (measured: 33).
 - **Observation** (`Box`, shape `(MAX_LINKS + MAX_GREEN_PHASES + 1,)`): halting-vehicle count per
   controlled link's lane (zero-padded past that intersection's own link count — several links can
   share one lane; use whatever `traci.trafficlight.getControlledLanes` returns per state-string
