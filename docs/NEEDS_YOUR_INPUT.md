@@ -330,6 +330,33 @@ if you want `/live.html` to become the default instead of a second option.
       undertrained, not less. Regenerated the dashboard's `off_peak_rl_ppo_seed0.jsonl.gz`
       recording with the new model so the "Recorded Replay" tab shows real (if still
       undertrained) RL behavior rather than stale data from the old network.
+    - **"Keep training" follow-up: mixed, honest result — more budget helped one profile
+      and hurt the other.** Added `--resume` to `training/train.py` (loads a checkpoint via
+      `PPO.load()` and continues it with `reset_num_timesteps=False` instead of always
+      starting fresh) and resumed both models with another 983,040 timesteps each
+      (~5x the original budget, ~1.23M cumulative), run with `--no-curriculum` since each
+      model had already climbed the curriculum ramp to full demand in its first run and
+      re-ramping from low demand would've just wasted steps. You asked to also kick off
+      `am_rush` as a second, parallel run on top of the sequential one and "take the best
+      result at the end" — both ended up training from the identical checkpoint with the
+      same seed and same deterministic setup, so they produced byte-identical benchmark
+      results; kept one, deleted the duplicate `.zip`. Fresh 3-seed comparisons, results in
+      `docs/results/m8_v2_network_retrain_off_peak/` and
+      `docs/results/m8_v2_network_retrain_am_rush/`:
+      - **off_peak improved:** mean travel time 389s → 335s (61.9% behind actuated, down
+        from 67.2%). More training helped here.
+      - **am_rush got worse:** mean travel time 711s → 781s (84.1% behind actuated, up from
+        82.5%). More training hurt here.
+      I don't have a confirmed root cause for the am_rush regression — my best guess,
+      not verified, is that resuming straight at full demand (`--no-curriculum`) on an
+      already-converged policy is more destabilizing for am_rush's much higher traffic
+      volume than for off_peak's lighter load, combined with PPO's fixed learning rate
+      not annealing down over the extra steps. Didn't chase this further since it's a
+      speculative explanation, not a fix. Regenerated
+      `recordings/midtown_east/off_peak_rl_ppo_seed0.jsonl.gz` with the improved off_peak
+      model (am_rush has no committed RL recording, only `actuated`, so nothing to update
+      there). Net effect: RL is still well behind both baselines on both profiles — "keep
+      training" alone didn't close the gap, and on one profile it opened it wider.
 
 ## Smaller things, fine as defaults but flagged
 

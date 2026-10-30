@@ -74,6 +74,12 @@ def main() -> int:
     parser.add_argument("--decision-interval-s", type=float, default=10.0)
     parser.add_argument("--out", type=Path, default=ROOT / "training/models/ppo_off_peak.zip")
     parser.add_argument(
+        "--resume", type=Path, default=None,
+        help="Load an existing model checkpoint and continue training it instead of "
+             "starting fresh. --total-timesteps is additional steps on top of what the "
+             "checkpoint already has, not a new total.",
+    )
+    parser.add_argument(
         "--curriculum", action=argparse.BooleanOptionalAction, default=True,
         help="Hold demand at a low level until reward plateaus, then raise it, instead of "
              "training at the profile's full demand from step one (default: on).",
@@ -112,11 +118,18 @@ def main() -> int:
     # would silently sit at stage 0 forever.
     monitored = VecMonitor(env)
 
-    model = PPO("MlpPolicy", monitored, verbose=0, seed=args.seed, device="cpu")
+    if args.resume is not None:
+        model = PPO.load(str(args.resume), env=monitored, device="cpu")
+        print(f"Resumed from {args.resume} at {model.num_timesteps} timesteps.", flush=True)
+    else:
+        model = PPO("MlpPolicy", monitored, verbose=0, seed=args.seed, device="cpu")
     model._gridflow_start = time.monotonic()  # type: ignore[attr-defined]
     start = time.monotonic()
     try:
-        model.learn(total_timesteps=args.total_timesteps, callback=callbacks)
+        model.learn(
+            total_timesteps=args.total_timesteps, callback=callbacks,
+            reset_num_timesteps=args.resume is None,
+        )
     finally:
         env.close()
         if curriculum_dir is not None:
