@@ -358,6 +358,51 @@ if you want `/live.html` to become the default instead of a second option.
       there). Net effect: RL is still well behind both baselines on both profiles — "keep
       training" alone didn't close the gap, and on one profile it opened it wider.
 
+19. **Full-scale curriculum ablation, rerun on the new 30-intersection network (per your
+    "start full scale ablation") — and this time the answer flips.** Trained 4 fresh models
+    from scratch, same seed (0) and same budget (1,044,480 timesteps each, same methodology
+    as item 16's original M5/M6 ablation): `ppo_{off_peak,am_rush}_{curriculum,
+    no_curriculum}.zip`. Ran all 4 in parallel (plus the 2 benchmark comparisons after) since
+    this machine has 10 cores and each run is mostly single-core-bound — training throughput
+    dropped from ~300 steps/sec solo to ~220 steps/sec with all 4 running, so parallelizing
+    still finished in ~85 minutes versus an estimated ~4.7 hours sequential. Full reports:
+    `docs/results/m9_v2_network_curriculum_ablation_off_peak/` and
+    `docs/results/m9_v2_network_curriculum_ablation_am_rush/`.
+    - **Both RL variants still lose decisively to both baselines on both profiles** — 64-65%
+      worse than `actuated` on off_peak, 83-85% worse on am_rush. This full-scale ablation
+      does not change the headline finding: RL hasn't caught the simple adaptive baseline at
+      this demand/network size with this training budget.
+    - **off_peak: curriculum vs. no-curriculum is a wash, same as item 16's original
+      finding.** 354.8s vs. 359.1s mean travel time — a 1.2% gap, smaller than either
+      model's own seed-to-seed spread (±3.9s / ±4.4s). Consistent with the earlier
+      explanation (item 16): off_peak doesn't have enough traffic for `SafetyGate`'s
+      minimum-green timing to let a different policy express a meaningfully different
+      outcome, so curriculum has little room to matter either way.
+    - **am_rush: curriculum now clearly wins, reversing the original M6 result.** 722.3s
+      (curriculum) vs. 806.2s (no-curriculum) mean travel time — curriculum is ~10.4%
+      faster. Unlike M6's original am_rush ablation (where the ~5% curriculum-worse gap
+      was *smaller* than the spread, so inconclusive), this gap is meaningfully bigger
+      than the noise: 83.8s versus curriculum's own ±38.8s spread (gap is ~2.2x that) and
+      no-curriculum's tight ±5.0s spread (gap is ~17x that). That's real evidence curriculum
+      helps at this demand level on this network, not a coin flip.
+    - **Honest caveat, same one item 16 made and it still applies:** each configuration was
+      trained with a single fixed training seed, not multiple independent training runs.
+      The "spread" reported above is *evaluation*-seed spread of one trained policy per
+      arm, not training-seed variance — a genuinely confident claim that curriculum helps
+      on am_rush would need several independent training runs per configuration, not just
+      this one comparison. What changed between M6 (old 13-intersection network, curriculum
+      lost) and this run (new 30-intersection network, curriculum won) could be the bigger,
+      more demanding network itself, random training-seed luck, or both — I can't
+      distinguish those from a single seed each. Worth another pass with 2-3 training
+      seeds per arm if you want a real answer rather than a suggestive one.
+    - Did not promote any of these 4 ablation models to the dashboard's production
+      `training/models/ppo_{off_peak,am_rush}.zip` or regenerate recordings — these were
+      built purely to answer the curriculum question, not to replace the production
+      models from item 18's retraining. They're gitignored like every model except
+      `ppo_off_peak.zip`, so they stay local-only; say so if you want the am_rush
+      curriculum variant (the best RL result found so far, even though still behind both
+      baselines) promoted to production instead of the current `ppo_am_rush.zip`.
+
 ## Smaller things, fine as defaults but flagged
 
 8. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly
