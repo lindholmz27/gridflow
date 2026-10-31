@@ -395,13 +395,22 @@ if you want `/live.html` to become the default instead of a second option.
       more demanding network itself, random training-seed luck, or both — I can't
       distinguish those from a single seed each. Worth another pass with 2-3 training
       seeds per arm if you want a real answer rather than a suggestive one.
-    - Did not promote any of these 4 ablation models to the dashboard's production
-      `training/models/ppo_{off_peak,am_rush}.zip` or regenerate recordings — these were
-      built purely to answer the curriculum question, not to replace the production
-      models from item 18's retraining. They're gitignored like every model except
-      `ppo_off_peak.zip`, so they stay local-only; say so if you want the am_rush
-      curriculum variant (the best RL result found so far, even though still behind both
-      baselines) promoted to production instead of the current `ppo_am_rush.zip`.
+    - **Update: promoted the am_rush curriculum model to production, per your "proceed
+      with next step."** `training/models/ppo_am_rush.zip` is now
+      `ppo_am_rush_curriculum.zip` (722.3s mean travel time) instead of item 18's 5x-resumed
+      model (806.2s under the equivalent no-curriculum numbers above, or 780.7s under its
+      own non-ablation benchmark in `docs/results/m8_v2_network_retrain_am_rush/` — not
+      directly comparable since that run used a different, resumed starting point, but
+      either way the ablation's fresh curriculum model is the best am_rush result found so
+      far). The superseded model is archived, not deleted, at
+      `training/models/ppo_am_rush_m8_resumed_backup.zip`. No code references the model
+      filename directly — `benchmark/report.py`/`recorder.py` take the path as a CLI arg —
+      so this is a pure file swap with no other changes needed. Did not touch
+      `ppo_off_peak.zip`: the ablation found curriculum and no-curriculum tied on off_peak,
+      so there's no better candidate to promote there, and item 18's existing off_peak model
+      (which also used curriculum, just with fewer total timesteps at the time) stands.
+      There's no committed am_rush RL recording (only `am_rush_actuated_seed0.jsonl.gz` is
+      committed for that profile), so nothing to regenerate on the recordings side.
 
 ## Smaller things, fine as defaults but flagged
 
