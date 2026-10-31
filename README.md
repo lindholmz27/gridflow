@@ -1,6 +1,30 @@
 # GridFlow
 
-ML traffic signal optimization, starting with one real NYC scenario (Midtown East). See `PROJECT_SPEC.md` for the full spec — architecture, controllers, milestones, licensing.
+ML traffic signal optimization for one real NYC corridor (Midtown East, Manhattan). A PPO
+reinforcement-learning agent, trained in a SUMO traffic simulation, is benchmarked against two
+classical signal-control methods. See `PROJECT_SPEC.md` for the full spec.
+
+## The headline result
+
+**SUMO's built-in actuated controller — a simple, non-ML, decades-old adaptive method — beats
+the trained RL agent on every metric, on both demand profiles tried, by a wide margin.**
+
+| Profile | Controller | Avg. travel time | vs. actuated |
+|---|---|---|---|
+| am_rush | fixed-time | 196.1s | 36.5% worse |
+| am_rush | **actuated** | **124.5s** | — |
+| am_rush | RL (PPO) | 722.3s | 82.8% worse |
+| off_peak | fixed-time | 195.3s | 34.7% worse |
+| off_peak | **actuated** | **127.6s** | — |
+| off_peak | RL (PPO) | 335.0s | 61.9% worse |
+
+That's not the result anyone sets out to get, and it's reported exactly as measured, per this
+project's own working agreement: *"report honestly where ML helps and where it doesn't."*
+**`docs/results_writeup.md` is the full write-up** — why actuated is a genuinely hard baseline, what
+was tried to close the gap (more training, curriculum learning), the honest result of each
+attempt, and a real finding that flipped between two versions of the network: curriculum
+learning showed no benefit on a smaller network, then clearly helped once the network was
+rebuilt bigger and harder. Full numbers behind every claim: `docs/results/`.
 
 ## Setup (macOS, Apple Silicon)
 
@@ -19,8 +43,31 @@ uv run python -m scenarios.midtown_east.build_scenario
 
 See `docs/network_import_v2.md` for how the active network itself was built from OpenStreetMap (`scenarios/midtown_east/network/build_network.sh`; `docs/network_import.md` covers the original, narrower network, now archived at `scenarios/midtown_east_legacy/`), and `scripts/plot_snapshot.py` for a quick visual check of generated traffic.
 
+## Architecture
+
+```
+scenarios/      # each scenario = config + SUMO network + demand definitions
+controllers/    # fixed-time, actuated, and RL controllers share one interface
+benchmark/      # runs any controller on any scenario, collects metrics
+training/       # RL training scripts and saved models
+recordings/     # replay files produced by benchmark runs
+dashboard/      # backend + 3D frontend
+docs/           # design notes and results write-ups
+```
+
+One PPO policy (Stable-Baselines3) is shared across all 30 signalized intersections via a
+custom `VecEnv`, every intersection a sub-environment slot stepping one shared SUMO simulation
+in lockstep. A `SafetyGate` enforces minimum/maximum green and yellow/all-red clearance on
+every controller, RL included — the policy can only propose a phase, never force an unsafe
+one. Full design rationale, including the reward, observation/action space, and the
+curriculum-learning mechanism: `docs/rl_design.md`.
+
 ## Status
 
-M0 (setup), M1 (Midtown East scenario), M2 (fixed-time baseline + benchmark harness + results/charts), M3 (actuated adaptive controller), M5 (replay recording) complete. M4 (RL) has a working shared-policy environment and training pipeline — see `docs/rl_design.md` for the design and `docs/NEEDS_YOUR_INPUT.md` for what to review. M6 (dashboard) backend in progress; frontend not started (needs a framework decision — see `docs/NEEDS_YOUR_INPUT.md`). See `PROJECT_SPEC.md` section 9 for the full milestone list and `docs/results/` for real benchmark comparisons.
+M0–M6 complete (setup, scenario, fixed-time + actuated baselines with benchmark harness, RL
+training pipeline, replay recording, dashboard backend + frontend). M7 (portfolio polish):
+this README and `docs/FINDINGS.md`. See `PROJECT_SPEC.md` section 9 for the full milestone
+list and `docs/results/` for every real benchmark comparison run.
 
-**Read `docs/NEEDS_YOUR_INPUT.md` first** if you're picking this project back up — it tracks every judgment call made autonomously, bugs found and fixed, and what still needs your review.
+**Read `docs/NEEDS_YOUR_INPUT.md`** for the complete, chronological decision log — every
+judgment call, bug found and fixed, and open question, in the order they happened.
