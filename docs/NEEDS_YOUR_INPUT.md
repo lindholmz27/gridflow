@@ -54,6 +54,15 @@ signals/vehicles. Functionally identical to the original (same replay/live-train
 features, same API), just substantially better-looking — open both and compare, and say
 if you want `/live.html` to become the default instead of a second option.
 
+**There's now a third option, a real build of the React/r3f rewrite: `dashboard/
+frontend-react/`** (item 20 below) — `live.html` turned out to already be React + r3f,
+just running with no build step (in-browser Babel + CDN imports); this is that same
+app ported into a proper Vite project with componentized source files. Run it with
+`cd dashboard/frontend-react && npm install && npm run dev` alongside the usual
+`uv run uvicorn ...` backend command above — its dev server proxies `/api` through to
+port 8000. Not wired in as the production-served frontend; see item 20 for why and what
+that'd take.
+
 ## Worth a real look
 
 1. **RESOLVED — Park Avenue was in permanent gridlock, not just heavily used.** You
@@ -411,6 +420,102 @@ if you want `/live.html` to become the default instead of a second option.
       (which also used curriculum, just with fewer total timesteps at the time) stands.
       There's no committed am_rush RL recording (only `am_rush_actuated_seed0.jsonl.gz` is
       committed for that profile), so nothing to regenerate on the recordings side.
+
+20. **React + react-three-fiber rewrite of the dashboard frontend, per item 6/18's
+    standing offer — done as a real Vite build, at `dashboard/frontend-react/`.** Worth
+    reading carefully before you decide whether this replaces anything, because of what
+    I found going in: `dashboard/frontend/live.html` (item 18's "second, rebuilt
+    dashboard page") was **already** a React + r3f rewrite, not plain Three.js — it just
+    ran with zero build step, compiling JSX in the browser via Babel Standalone and
+    pulling React/r3f/three/postprocessing off esm.sh/unpkg at page-load time. That's
+    fine for a one-off demo page but wrong for "maintainability": no type-checking, no
+    bundler, a 300+ line single `<script type="text/babel">` blob, and a hard runtime
+    dependency on three CDNs staying up and version-compatible forever. So the actual
+    work here was less "port Three.js to React" (already done) and more "turn the
+    already-React prototype into a real, buildable, componentized project" — which is
+    what I understood "preserving existing functionality and visual behavior" to mean
+    once I'd read `live.html` rather than trusting the "plain Three.js" description in
+    my brief. The old `index.html` (the original plain-Three.js dashboard) and
+    `live.html` itself are both **untouched** — nothing was deleted or overwritten.
+    - **What's there:** a standard Vite + React 19 project at `dashboard/frontend-react/`
+      (`npm install` already run, `package-lock.json` committed). `src/App.jsx` holds
+      all the state management (recordings/replay playback, the live-training
+      WebSocket + status-polling + demand-dial logic) — this is the part with the most
+      subtle behavior (reconnect-on-tab-switch, stale-closure avoidance via refs,
+      playback-speed math) so I kept it as one file rather than fragmenting the state
+      machine across components and risking a wiring bug. The 3D scene is properly
+      componentized under `src/scene/` (`Network`, `Vehicle`, `Signal`, `CameraRig`,
+      `SceneContent`, `CityInstances`, `StreetLabel`, `Scene3D`, `SceneBoundary`,
+      `geometry.js` for the shared ribbon/seeded-noise helpers), and the sidebar/charts
+      are split into `src/components/` (`Charts`, `ReplayPanel`, `LivePanel`).
+      `src/api.js`, `src/history.js`, `src/charts.js` hold the small stateless helpers.
+    - **Backend untouched, same API/WS contract.** Verified against `main.py` and
+      `training_stream.py` directly — every endpoint the frontend calls
+      (`/api/recordings`, `/api/scenarios/{name}/network`, `/api/recordings/{path}`,
+      `/api/training/{start,stop,status,demand}`, the `/api/training/stream`
+      WebSocket) is used exactly as before, same request/response shapes. No reason
+      found to touch `dashboard/backend/`, so I didn't.
+    - **Known bugs from earlier dashboard iterations, deliberately NOT reintroduced:**
+      the triangle-winding bug (item 6/M6 history) is avoided the same way `live.html`
+      already avoided it — `THREE.DoubleSide` on every road material instead of
+      depending on a specific vertex winding (see the comment in
+      `src/scene/geometry.js`). The playback-speed bug (steps-per-frame instead of
+      steps-per-elapsed-real-time) — the fix is preserved verbatim in `App.jsx`'s replay
+      clock effect, with the original's own explanatory comment carried over.
+    - **Dev setup:** `vite.config.js` proxies `/api` (including the WebSocket, `ws:
+      true`) to `http://127.0.0.1:8000`, so `uv run uvicorn dashboard.backend.main:app
+      --reload` plus `cd dashboard/frontend-react && npm install && npm run dev` is the
+      whole dev loop — no backend changes, no CORS config needed. `npm run build`
+      produces a `dist/` (not committed, matches the existing `.gitignore`).
+    - **Judgment call — did NOT make this the production-served frontend.** `main.py`
+      still mounts `dashboard/frontend/` (the old `index.html`/`live.html`) as the
+      StaticFiles root; I left that alone rather than pointing `FRONTEND_DIR` at a
+      `dist/` build or copying built files over the old pages. Item 18's own dashboard
+      note ended with "say if you want `/live.html` to become the default instead of a
+      second option" and, as far as I can tell, that was never answered — so unilaterally
+      replacing the production frontend on top of an already-unresolved question felt
+      like the wrong call to make for you. Wiring it in for real is a few-line change
+      (`FRONTEND_DIR` to a built `dist/`, or a build step in the dev workflow) once you
+      pick: keep the plain Three.js original as the default, keep `live.html`'s
+      CDN/Babel version, or make `frontend-react/` the one true frontend and delete the
+      other two.
+    - **Actually verified in a browser, both tabs, against the real running backend**
+      (not just "the JS has no syntax errors" — item 6's caveat didn't apply here
+      because I do have working Chrome tooling this session). Replay tab: loaded the
+      `am_rush/actuated` recording, confirmed the 3D city/roads/signals/vehicles
+      rendered, pressed Play and watched simulation time/vehicle count/scrubber advance
+      correctly at 30x. Live Training tab: started a real 300-timestep PPO smoke-training
+      run end-to-end — WebSocket frames streamed in, the 3D view updated live, demand
+      ramped to 100%, both charts (reward, waiting-time) drew real data, and the session
+      finished and reported the saved model path, matching `training_stream.py`'s
+      `done` message exactly. Zero console errors in either tab. This smoke run left
+      `training/models/live_latest_off_peak.zip` and one timestamped `live_*.zip`
+      behind — both gitignored, harmless, same kind of artifact item 12 left after its
+      own manual end-to-end verification.
+    - **Backend test suite: unaffected, as expected since `dashboard/backend/` wasn't
+      touched.** `uv run pytest -q -m "not slow"` — 117 passed, 5 deselected, same as
+      before this work started.
+    - **Smaller judgment calls / known gaps:**
+      - Bumped package majors versus the CDN prototype (React 18→19, `@react-three/fiber`
+        8→9, `@react-three/drei` 9→10, `@react-three/postprocessing` 2→3) to track what
+        npm currently resolves as latest-stable rather than pinning to older versions to
+        match the prototype exactly. Verified by it actually working end-to-end above,
+        not just installing cleanly.
+      - No `<React.StrictMode>` — deliberately, since this app opens a WebSocket and
+        polling timers imperatively in effects, and StrictMode's dev-only double-invoke
+        of effects would open the training socket twice and double-fire the initial
+        fetches. Commented in `src/main.jsx`.
+      - `vite build` warns about a >500kB chunk (three.js + r3f + postprocessing, ~1.2MB
+        minified / 346kB gzipped). Didn't code-split — this is a single-page demo
+        dashboard, not a multi-route app, so the usual lazy-route-splitting advice
+        doesn't really apply; flagging in case you disagree.
+      - `oxlint` flags one intentional `react-hooks/exhaustive-deps` gap in
+        `src/scene/Vehicle.jsx` (the trail-update effect depends on `vehicle`, not the
+        `x`/`y` destructured from it — same array, new identity every frame, so this is
+        equivalent, not a bug, but oxlint doesn't trace through destructuring).
+      - No automated frontend tests (none existed for the old dashboards either, so this
+        isn't a regression — just noting there's nothing like a Vitest/Playwright suite
+        here yet if you want one).
 
 ## Smaller things, fine as defaults but flagged
 
