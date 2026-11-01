@@ -420,6 +420,32 @@ that'd take.
       (which also used curriculum, just with fewer total timesteps at the time) stands.
       There's no committed am_rush RL recording (only `am_rush_actuated_seed0.jsonl.gz` is
       committed for that profile), so nothing to regenerate on the recordings side.
+    - **Update: ran the 2 more training seeds this caveat asked for — the seed0 curriculum
+      win does NOT replicate.** Trained `ppo_am_rush_{curriculum,no_curriculum}_seed{1,2}.zip`
+      (same 1,044,480-timestep budget, seeds 1 and 2) and benchmarked each pair the same way
+      as seed0. Results in `docs/results/m9_v2_network_curriculum_ablation_am_rush_seed1/`
+      and `.../seed2/`:
+      - **seed0** (already reported above): curriculum 722.3s vs. no-curriculum 806.2s —
+        curriculum ~10.4% better.
+      - **seed1**: curriculum 729.6s (±7.4) vs. no-curriculum 734.5s (±10.4) — a 0.7% gap,
+        well inside both models' own spread. Essentially a tie.
+      - **seed2**: curriculum 807.7s (±26.1) vs. no-curriculum 807.9s (±17.3) — a 0.03% gap.
+        A dead tie.
+      **Honest verdict: curriculum does not reliably beat no-curriculum on am_rush.** Only
+      1 of 3 training seeds (seed0) showed a real gap; the other two show no meaningful
+      difference at all. The most likely explanation is that seed0's ~10% win was a lucky
+      training-seed draw, not a repeatable effect of curriculum learning itself — exactly
+      the risk this caveat flagged before running the extra seeds, and it's what happened.
+      This also means the am_rush/off_peak split noted above (curriculum helps on the
+      harder profile, ties on the easier one) isn't well-supported either — it was built
+      on that same single am_rush data point. The more defensible summary of this whole
+      ablation, updated: curriculum learning showed no reliable, repeatable advantage over
+      no-curriculum on either profile on this network, across everything tried so far.
+      **Did not swap the production model.** `training/models/ppo_am_rush.zip` stays as
+      seed0's curriculum model (722.3s) — not because curriculum "won," but because it's
+      simply the best single result among all 6 runs now on record (seed0/1/2 ×
+      curriculum/no-curriculum), on its own empirical merits, independent of any claim
+      about why it got there.
 
 20. **React + react-three-fiber rewrite of the dashboard frontend, per item 6/18's
     standing offer — done as a real Vite build, at `dashboard/frontend-react/`.** Worth
