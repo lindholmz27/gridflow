@@ -3,7 +3,7 @@ import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, Callable
 
 from controllers.base import SafetyGate
 from scenarios.config import DemandProfileConfig, ScenarioConfig
@@ -33,8 +33,10 @@ class LiveDemandVecEnv(TrafficSignalVecEnv):
     """Inject traffic into an empty simulation at a continuously adjustable rate."""
 
     def __init__(self, scenario: ScenarioConfig, profile_name: str, dial: DemandDial,
+                 *, on_tick: Callable[[], None] | None = None,
                  **kwargs: Any) -> None:
         self.dial = dial
+        self.on_tick = on_tick
         self._source_profile = scenario.demand_profiles[profile_name]
         self._live_name = f"{profile_name}__live_{id(self)}"
         self._demand_directory: TemporaryDirectory[str] | None = None
@@ -101,7 +103,10 @@ class LiveDemandVecEnv(TrafficSignalVecEnv):
             except self.traci.exceptions.TraCIException:
                 # SUMO can reject an individual departure; other errors must propagate.
                 pass
-        return super()._advance()
+        dt = super()._advance()
+        if self.on_tick is not None:
+            self.on_tick()
+        return dt
 
     def _ended(self) -> bool:
         return self.traci.simulation.getTime() >= self.profile.warmup_s + self.profile.duration_s

@@ -130,6 +130,9 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[Server]:
 
 
 def frames_until_done(ws: WebSocketClient) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    # "tick" messages are lightweight, between-decision visual updates (one per internal
+    # SUMO substep, for dashboard smoothness) -- validated for shape but not counted as a
+    # "frame", since callers care about decision-level progress, not visual tick count.
     frames: list[dict[str, Any]] = []
     while True:
         message = ws.receive_json()
@@ -138,6 +141,15 @@ def frames_until_done(ws: WebSocketClient) -> tuple[list[dict[str, Any]], dict[s
             assert set(message) == {"type", "model_path"}
             assert Path(message["model_path"]).is_file()
             return frames, message
+        if message["type"] == "tick":
+            assert set(message) == {"type", "t", "vehicles", "signals"}
+            assert isinstance(message["vehicles"], list)
+            assert isinstance(message["signals"], list) and message["signals"]
+            assert isinstance(message["t"], float)
+            for vehicle in message["vehicles"]:
+                assert len(vehicle) == 6 and vehicle[-1] in {"moving", "slowing", "stopped"}
+            continue
+        assert message["type"] == "frame"
         assert set(message) == {
             "type", "t", "vehicles", "signals", "timesteps", "step_reward_mean",
             "episode_reward_mean", "episode_count", "vehicle_count",
@@ -180,7 +192,12 @@ def test_conflicting_start(server: Server) -> None:
 def test_stop_finishes_thread(server: Server) -> None:
     server.start(1_000_000)
     with server.websocket() as ws:
-        assert ws.receive_json()["type"] == "frame"
+        # Skip any leading "tick" messages (between-decision visual updates) to reach
+        # the first real "frame".
+        message = ws.receive_json()
+        while message["type"] == "tick":
+            message = ws.receive_json()
+        assert message["type"] == "frame"
         assert server.request("POST", "stop")[0] == 200
         frames_until_done(ws)
     status = server.request("GET", "status")[1]

@@ -543,6 +543,98 @@ that'd take.
         isn't a regression — just noting there's nothing like a Vitest/Playwright suite
         here yet if you want one).
 
+21. **Investigated why RL underperforms, per your "pursue the deeper elements of
+    learning" — found and fixed a real bug (action aliasing), ran a careful matched-budget
+    sweep to isolate its effect, then scaled the winner to full training budget. Honest
+    result: the fix helps at small budgets but the advantage washes out at scale, and RL
+    still loses decisively to `actuated`.**
+    - **The bug:** every intersection with fewer than the network-wide max (4) real green
+      phases decoded its policy's action via `action_index % own_phase_count`
+      (`training/env.py`). This silently aliases distinct policy actions onto the same
+      real phase at those intersections — the policy can "intend" 4 different things and
+      get 2 real outcomes, degrading the learning signal in a way nothing in
+      `docs/rl_design.md` had previously flagged.
+    - **The fix:** added proper action masking. `sb3-contrib`'s `MaskablePPO` plus a new
+      `action_masks()` method on the env (`training/env.py`) and a new `algo` param
+      threaded through `training/train.py`, `controllers/rl.py`, and
+      `benchmark/report.py`'s controller spec (`rl:<path>:<name>:maskable_ppo`) so the
+      benchmark harness can actually run masked checkpoints correctly. New tests in
+      `tests/test_env.py` and `tests/test_rl_controller.py`, all passing against real
+      SUMO runs.
+      - **A self-caught bug along the way, worth knowing about:** the first pass at this
+        fix (codex-authored) changed the *unmasked* action decode from modulo to
+        clip-based, unconditionally — which would have silently changed training dynamics
+        for every future plain `--algo ppo` run, making them inconsistent with every
+        already-trained production model. Caught before any sweep result was trusted on
+        it; reverted modulo as the permanent unmasked default. Two in-flight sweep runs
+        that had already started under the buggy code were killed and retrained clean.
+    - **Matched-budget sweep (245,760 steps, seed 0, off_peak; `docs/results/m10_sweep_off_peak/`)
+      isolating masking, reward shape, and hyperparameters as separate variables:**
+      masking alone: 389.0s → 363.7s mean travel time (6.5% better) and a large drop in
+      cross-seed variance (std 29.6s → 4.2s) — the clearest finding of the sweep. Pressure
+      reward (max-pressure formulation) actively hurt. Tuned hyperparameters helped
+      modestly (389.0 → 380.8s), less than masking.
+    - **Scaled the winning masked config to ~1.1M timesteps (`off_peak_maskable_waiting_scaled.zip`,
+      matching the budget used for the project's other full ablations) to see whether the
+      masking advantage holds or grows at scale. It doesn't hold — it closes:**
+      `docs/results/m11_sweep_off_peak_scaled/` (3 seeds, off_peak).
+
+      | Controller | Mean travel time (s) | SD |
+      |---|---|---|
+      | actuated | 127.6 | 8.2 |
+      | fixed_time | 195.3 | 1.2 |
+      | rl_masked, 245,760 steps | 363.7 | 4.2 |
+      | rl_masked, ~1.1M steps | 334.3 | 1.4 |
+      | rl_production (unmasked, existing `ppo_off_peak.zip`) | 335.0 | 0.2 |
+
+      At full training budget, the masked and unmasked policies land at essentially the
+      same performance (334.3 vs 335.0s — within noise) — both still ~2.6x worse than
+      `actuated`. **Honest reading: masking's real, reproducible benefit is sample
+      efficiency and consistency early in training (same 245,760-step budget: 6.5% better,
+      7x lower cross-seed variance), not a higher ceiling.** Fixing the aliasing bug was
+      worth doing — it's a genuine correctness issue in the environment — but it is *not*
+      the explanation for why RL loses to `actuated` here. That gap looks structural
+      (`actuated`'s detector-driven responsiveness vs. a 10s-decision-interval policy
+      trained with a bounded budget on a 30-intersection shared policy), not a masking
+      artifact.
+    - **Not promoted to production (off_peak).** `training/models/ppo_off_peak.zip` and the
+      README/`docs/results_writeup.md` headline numbers are untouched — the scaled masked
+      model ties, not beats, the existing production model, so there's no clear case for
+      swapping it in. Kept as a documented experiment, per your "keep current production
+      model" decision.
+    - **Update — `am_rush` retested with masking, per your "complete these tasks in
+      order" go-ahead, and the result is different from off_peak: masking gives a real,
+      not just tied, improvement here.** Trained `training/models/sweep/am_rush_maskable_waiting.zip`
+      at the exact same budget as the production model (1,044,480 timesteps, seed 0,
+      curriculum on, matching `ppo_am_rush.zip`'s own training config) and benchmarked it
+      against baselines and production (3 seeds, `docs/results/m12_sweep_am_rush_masked/`):
+
+      | Controller | Mean travel time (s) | SD |
+      |---|---|---|
+      | actuated | 124.5 | 7.2 |
+      | fixed_time | 196.1 | 0.8 |
+      | RL masked, 1.04M steps | 692.7 | 11.2 |
+      | RL production (unmasked, current `ppo_am_rush.zip`) | 722.3 | 38.8 |
+
+      Masked beats production by 4.1% on mean travel time (692.7s vs 722.3s) with about
+      3.5x lower cross-seed variance (SD 11.2 vs 38.8) — unlike off_peak, where the two
+      tied. Still 82.0% behind `actuated`, same structural gap as everywhere else in this
+      project.
+      - **Update: promoted, per your decision.** `training/models/ppo_am_rush.zip` is now
+        the masked model; the superseded unmasked model is archived at
+        `training/models/ppo_am_rush_unmasked_backup.zip`, not deleted. README and
+        `docs/results_writeup.md` headline numbers updated (722.3s → 692.7s, 82.8% →
+        82.0% worse than actuated). **Important for future use:** this production model
+        must now be loaded with `algo="maskable_ppo"` (via `controllers/rl.py` /
+        `benchmark/report.py`'s `rl:<path>:<name>:maskable_ppo` spec) — loading it with
+        the `"ppo"` default will fail or mispredict. off_peak's `ppo_off_peak.zip` is
+        unaffected and stays unmasked/`algo="ppo"` as before.
+    - Nothing from this item is committed — `controllers/rl.py`, `training/env.py`,
+      `training/train.py`, `training/curriculum.py`, `benchmark/report.py`, the test
+      files, `pyproject.toml`/`uv.lock` (added `sb3-contrib`), and the new
+      `docs/results/m10_sweep_off_peak/` and `docs/results/m11_sweep_off_peak_scaled/`
+      all remain uncommitted per the standing rule not to commit without being asked.
+
 ## Smaller things, fine as defaults but flagged
 
 8. **`sumo-gui`/`netedit` don't work reliably in this environment** — they crash shortly

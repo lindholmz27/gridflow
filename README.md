@@ -4,6 +4,14 @@ ML traffic signal optimization for one real NYC corridor (Midtown East, Manhatta
 reinforcement-learning agent, trained in a SUMO traffic simulation, is benchmarked against two
 classical signal-control methods. See `PROJECT_SPEC.md` for the full spec.
 
+| Recorded replay | Live training |
+|---|---|
+| ![Recorded replay of Midtown East traffic](docs/screenshots/dashboard_replay.jpg) | ![Live PPO training session with reward and waiting-time charts](docs/screenshots/live_training_charts.jpg) |
+
+Left: replaying a recorded benchmark run through the 3D dashboard. Right: watching a PPO policy
+train live against a real running SUMO simulation, with reward and waiting-time charts updating
+in real time — built for consulting demos, not just offline analysis.
+
 ## The headline result
 
 **SUMO's built-in actuated controller — a simple, non-ML, decades-old adaptive method — beats
@@ -13,7 +21,7 @@ the trained RL agent on every metric, on both demand profiles tried, by a wide m
 |---|---|---|---|
 | am_rush | fixed-time | 196.1s | 36.5% worse |
 | am_rush | **actuated** | **124.5s** | — |
-| am_rush | RL (PPO) | 722.3s | 82.8% worse |
+| am_rush | RL (PPO, masked actions) | 692.7s | 82.0% worse |
 | off_peak | fixed-time | 195.3s | 34.7% worse |
 | off_peak | **actuated** | **127.6s** | — |
 | off_peak | RL (PPO) | 335.0s | 61.9% worse |
@@ -66,8 +74,8 @@ curriculum-learning mechanism: `docs/rl_design.md`.
 
 M0–M6 complete (setup, scenario, fixed-time + actuated baselines with benchmark harness, RL
 training pipeline, replay recording, dashboard backend + frontend). M7 (portfolio polish):
-this README and `docs/FINDINGS.md`. See `PROJECT_SPEC.md` section 9 for the full milestone
-list and `docs/results/` for every real benchmark comparison run.
+this README and `docs/results_writeup.md`. See `PROJECT_SPEC.md` section 9 for the full
+milestone list and `docs/results/` for every real benchmark comparison run.
 
 **Read `docs/NEEDS_YOUR_INPUT.md`** for the complete, chronological decision log — every
 judgment call, bug found and fixed, and open question, in the order they happened.

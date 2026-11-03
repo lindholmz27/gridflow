@@ -15,7 +15,7 @@ profiles, and by a wide margin.**
 |---|---|---|---|
 | am_rush | fixed-time | 196.1s | 36.5% worse |
 | am_rush | **actuated** | **124.5s** | — |
-| am_rush | RL (PPO, current model) | 722.3s | 82.8% worse |
+| am_rush | RL (PPO, masked actions) | 692.7s | 82.0% worse |
 | off_peak | fixed-time | 195.3s | 34.7% worse |
 | off_peak | **actuated** | **127.6s** | — |
 | off_peak | RL (PPO, current model) | 335.0s | 61.9% worse |
@@ -54,7 +54,7 @@ the policy can only *propose* a phase, never force an unsafe one. Full design ra
 
 ## What actually moved the number, and what didn't
 
-Four real attempts were made to close the gap, each with an honest result:
+Six real attempts were made to close the gap, each with an honest result:
 
 **1. More training alone — mixed, not a reliable fix.** Resuming training 5x past the original
 budget (1.23M cumulative timesteps) helped the off_peak model (389s to 335s travel time) but
@@ -97,7 +97,69 @@ configuration, which is flagged as open follow-up work.
 model from that ablation (722.3s) replaced the earlier retrained model (781s) as the production
 `ppo_am_rush.zip`; the superseded model is archived, not deleted. It's still 82.8% behind
 actuated. "Best result found so far" and "competitive with the baseline" are different claims;
-this project only makes the first one.
+this project only makes the first one. (This has since been superseded again -- see item 6 below.)
+
+**5. Action masking fixed a real bug — it helps at smaller budgets, but the advantage closes
+at full scale.** Intersections with fewer than the network-wide max green phases decoded the
+policy's action via `action_index % own_phase_count` in `training/env.py`, silently aliasing
+distinct policy actions onto the same real phase at those intersections. Proper action masking
+(`sb3-contrib`'s `MaskablePPO`, with a new `action_masks()` method on the env) fixes this — a
+genuine correctness fix, not a hyperparameter tweak.
+
+A matched-budget sweep (245,760 timesteps, seed 0, off_peak;
+`docs/results/m10_sweep_off_peak/`) isolated masking, reward shape, and hyperparameters as
+separate variables. Masking alone: 389.0s to 363.7s mean travel time (6.5% better), and
+cross-seed variance dropped sharply (standard deviation 29.6s to 4.2s) — the clearest finding
+of the sweep. A "pressure" reward (the max-pressure formulation previously deferred as future
+work on this page) was tried in the same sweep and made results worse, not better. Tuned
+hyperparameters helped modestly (389.0s to 380.8s), less than masking.
+
+The winning masked configuration was then scaled to the full production training budget
+(~1.1M timesteps, matching the budget used for this project's other full-scale ablations) to
+see whether the masking advantage holds or grows at scale. It does neither — it closes.
+`docs/results/m11_sweep_off_peak_scaled/` (3 seeds, off_peak):
+
+| Controller | Mean travel time (s) | SD |
+|---|---|---|
+| actuated | 127.6 | 8.2 |
+| fixed_time | 195.3 | 1.2 |
+| RL masked, 245,760 steps | 363.7 | 4.2 |
+| RL masked, ~1.1M steps | 334.3 | 1.4 |
+| RL production (unmasked, current ppo_off_peak.zip) | 335.0 | 0.2 |
+
+At full training budget the masked and unmasked policies land at essentially the same
+performance (334.3s vs 335.0s — within noise), both still about 2.6x worse than actuated.
+Honest reading: masking's real, reproducible benefit is sample efficiency and training
+consistency at smaller budgets, not a higher ceiling. The aliasing bug was real and worth
+fixing, but it is not the explanation for why RL loses to actuated here.
+
+The masked model was deliberately **not promoted** to replace the production `ppo_off_peak.zip`
+— it ties, not beats, the existing model on the metric that matters (mean travel time), so
+there was no clear case to swap it in. It's documented here as a completed experiment, not
+adopted. (off_peak only -- see item 6 for the am_rush result, which came out differently.)
+
+**6. The am_rush masking retest came out differently from off_peak -- a real improvement, not
+a tie, and it was promoted.** The same matched-budget methodology was repeated on am_rush: a
+masked model trained for 1,044,480 timesteps (seed 0, curriculum on), the exact same budget and
+config as the production `ppo_am_rush.zip`. Compared against baselines and the production model
+(3 seeds, `docs/results/m12_sweep_am_rush_masked/`):
+
+| Controller | Mean travel time (s) | SD |
+|---|---|---|
+| actuated | 124.5 | 7.2 |
+| fixed_time | 196.1 | 0.8 |
+| RL masked, 1.04M steps | 692.7 | 11.2 |
+| RL production (unmasked, former `ppo_am_rush.zip`) | 722.3 | 38.8 |
+
+Masked beat production by 4.1% on mean travel time, with about 3.5x lower cross-seed variance
+(standard deviation 11.2 vs 38.8). Unlike off_peak, this was a real enough improvement that the
+masked model WAS promoted to production -- `training/models/ppo_am_rush.zip` is now this masked
+model; the superseded unmasked model is archived at
+`training/models/ppo_am_rush_unmasked_backup.zip`, not deleted. Note for anyone running this
+model through the benchmark harness or controllers/rl.py: it must be loaded with
+`algo="maskable_ppo"`, not the "ppo" default, or it will fail to load/predict correctly. Still
+82.0% behind actuated -- the structural gap to actuated remains, same as everywhere else in this
+project.
 
 ## What's still open
 
@@ -105,11 +167,8 @@ this project only makes the first one.
   isn't enough to call it settled.
 - **RL still isn't competitive with actuated on either profile.** The gap narrowed on
   off_peak with more training, widened on am_rush before the curriculum fix, and nothing tried
-  so far closes it outright. Likely next levers, untried: reward shaping (the literature's
-  "pressure" reward, used by max-pressure control, was considered and deliberately deferred,
-  see `docs/rl_design.md`), per-intersection action masking instead of the current modulo
-  simplification, or simply a training budget an order of magnitude larger than anything run
-  so far.
+  so far closes it outright. A remaining untried lever is simply a training budget an order
+  of magnitude larger than anything run so far.
 - **A React/react-three-fiber rewrite of the dashboard frontend** (currently plain Three.js),
   tracked separately in `docs/NEEDS_YOUR_INPUT.md`.
 

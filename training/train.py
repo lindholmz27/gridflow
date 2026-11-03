@@ -69,6 +69,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", type=Path, default=ROOT / "scenarios/midtown_east/scenario.yaml")
     parser.add_argument("--profile", default="off_peak")
+    parser.add_argument("--algo", choices=("ppo", "maskable_ppo"), default="ppo")
+    parser.add_argument("--reward", choices=("waiting", "pressure"), default="waiting")
+    parser.add_argument("--learning-rate", type=float, default=3e-4)
+    parser.add_argument("--n-steps", type=int, default=2048)
+    parser.add_argument("--net-arch", type=lambda value: [int(width) for width in value.split(",")],
+                        default="64,64")
+    parser.add_argument("--ent-coef", type=float, default=0.0)
+    parser.add_argument("--gamma", type=float, default=0.99)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--total-timesteps", type=int, default=20000)
     parser.add_argument("--decision-interval-s", type=float, default=10.0)
@@ -102,6 +110,7 @@ def main() -> int:
         )
         env = MasteryCurriculumVecEnv(
             scenario, stages, tracker, seed=args.seed, decision_interval_s=args.decision_interval_s,
+            reward_mode=args.reward,
         )
         callbacks.append(_CurriculumCallback(tracker, stages))
         print(f"Curriculum: {len(stages)} stages {[f for f, _ in stages]}, "
@@ -110,6 +119,7 @@ def main() -> int:
     else:
         env = TrafficSignalVecEnv(
             scenario, args.profile, seed=args.seed, decision_interval_s=args.decision_interval_s,
+            reward_mode=args.reward,
         )
     print(f"Env ready: {env.num_envs} intersections, obs shape {env.observation_space.shape}, "
           f"action space {env.action_space}", flush=True)
@@ -118,11 +128,22 @@ def main() -> int:
     # would silently sit at stage 0 forever.
     monitored = VecMonitor(env)
 
+    algorithm = PPO
+    if args.algo == "maskable_ppo":
+        from sb3_contrib import MaskablePPO
+
+        algorithm = MaskablePPO
+    hyperparameters = dict(learning_rate=args.learning_rate, n_steps=args.n_steps,
+                           policy_kwargs=dict(net_arch=args.net_arch),
+                           ent_coef=args.ent_coef, gamma=args.gamma)
+    print(f"Algorithm: {args.algo}, reward: {args.reward}, hyperparameters: {hyperparameters}",
+          flush=True)
     if args.resume is not None:
-        model = PPO.load(str(args.resume), env=monitored, device="cpu")
+        model = algorithm.load(str(args.resume), env=monitored, device="cpu")
         print(f"Resumed from {args.resume} at {model.num_timesteps} timesteps.", flush=True)
     else:
-        model = PPO("MlpPolicy", monitored, verbose=0, seed=args.seed, device="cpu")
+        model = algorithm("MlpPolicy", monitored, verbose=0, seed=args.seed, device="cpu",
+                          **hyperparameters)
     model._gridflow_start = time.monotonic()  # type: ignore[attr-defined]
     start = time.monotonic()
     try:

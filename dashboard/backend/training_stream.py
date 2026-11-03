@@ -15,6 +15,18 @@ from scenarios.config import load_scenario
 from training.live_demand import DemandDial, LiveDemandVecEnv
 
 
+def _collect_vehicles(traci) -> list[list]:
+    vehicles = []
+    for vehicle_id in traci.vehicle.getIDList():
+        x, y = traci.vehicle.getPosition(vehicle_id)
+        speed = float(traci.vehicle.getSpeed(vehicle_id))
+        vehicles.append([
+            vehicle_id, float(x), float(y), float(traci.vehicle.getAngle(vehicle_id)),
+            speed, _vehicle_state(speed, traci.vehicle.getAllowedSpeed(vehicle_id) or 1.0),
+        ])
+    return vehicles
+
+
 def _latest_model_path(models_dir: Path, profile_name: str) -> Path:
     """The one stable, overwritten-in-place checkpoint each profile's live sessions
     continue from -- distinct from the timestamped history saved on every run's
@@ -176,6 +188,15 @@ class LiveTrainingSession:
             )})
             self._broadcast(message)
 
+    def _emit_tick(self, env) -> None:
+        message = {
+            "type": "tick", "t": float(env.traci.simulation.getTime()),
+            "vehicles": _collect_vehicles(env.traci),
+            "signals": [[tls, env.traci.trafficlight.getRedYellowGreenState(tls)]
+                        for tls in env.tls_ids],
+        }
+        self._broadcast(message)
+
     def _run(self) -> None:
         env: LiveDemandVecEnv | None = None
         terminal: dict[str, Any]
@@ -185,6 +206,7 @@ class LiveTrainingSession:
                 scenario, self.profile_name, self._dial, seed=self.seed,
                 decision_interval_s=self.decision_interval_s,
             )
+            env.on_tick = lambda: self._emit_tick(env)
             monitored = VecMonitor(env)
             latest_path = _latest_model_path(self.models_dir, self.profile_name)
             model = None

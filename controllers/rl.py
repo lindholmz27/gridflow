@@ -20,9 +20,17 @@ def _green(state: str) -> bool:
 class RLController:
     def __init__(
         self, model_path: str, decision_interval_s: float = 10.0,
-        safety_gate: SafetyGate | None = None,
+        safety_gate: SafetyGate | None = None, algo: str = "ppo",
     ) -> None:
-        self.model = PPO.load(model_path)
+        if algo not in {"ppo", "maskable_ppo"}:
+            raise ValueError("algo must be ppo or maskable_ppo")
+        self.algo = algo
+        if algo == "maskable_ppo":
+            from sb3_contrib import MaskablePPO
+
+            self.model = MaskablePPO.load(model_path)
+        else:
+            self.model = PPO.load(model_path)
         self.decision_interval_s = decision_interval_s
         self.safety_gate = safety_gate or SafetyGate()
 
@@ -75,6 +83,11 @@ class RLController:
             )
         return obs
 
+    def _action_masks(self) -> np.ndarray:
+        return np.arange(self.max_green_phases)[None, :] < np.array(
+            [len(phases) for phases in self.green_phases]
+        )[:, None]
+
     def step(self, sim_time: float) -> None:
         self.safety_gate.step(sim_time)
         self._update_states(sim_time)
@@ -82,7 +95,15 @@ class RLController:
             return
         self._last_decision = sim_time
         obs = self._observations(sim_time)
-        actions, _ = self.model.predict(obs, deterministic=True)
+        if self.algo == "maskable_ppo":
+            actions, _ = self.model.predict(
+                obs, action_masks=self._action_masks(), deterministic=True
+            )
+        else:
+            actions, _ = self.model.predict(obs, deterministic=True)
         for i, tls in enumerate(self.tls_ids):
+            # Matches training/env.py's step_wait decode exactly: masked policies never
+            # emit an out-of-range index, so this only ever aliases for the unmasked
+            # "ppo" case, consistent with how every such model was actually trained.
             target = self.green_phases[i][int(actions[i]) % len(self.green_phases[i])]
             self.safety_gate.request_phase_change(tls, target, sim_time)

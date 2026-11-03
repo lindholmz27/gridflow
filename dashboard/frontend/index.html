@@ -619,6 +619,10 @@ async function ensureLiveNetwork() {
 
 function handleLiveMessage(event) {
   const msg = JSON.parse(event.data);
+  if (msg.type === "tick") {
+    renderStep(msg);
+    return;
+  }
   if (msg.type === "frame") {
     renderStep(msg);
     metricModeLabel.textContent = "TRAINING";

@@ -212,17 +212,22 @@ def _parse_controller_spec(spec: str) -> tuple[str, Callable[[], harness.Control
     parts = spec.split(":")
     if parts[0] != "rl":
         raise ValueError(f"Unknown controller type: {parts[0]!r}")
-    if len(parts) not in (2, 3) or not all(parts[1:]):
-        raise ValueError("RL controller spec must be rl:<model_path>[:<display_name>]")
+    if len(parts) not in (2, 3, 4) or not all(parts[1:]):
+        raise ValueError(
+            "RL controller spec must be rl:<model_path>[:<display_name>[:<algo>]]"
+        )
     model_path = Path(parts[1])
-    name = parts[2] if len(parts) == 3 else model_path.stem
+    name = parts[2] if len(parts) >= 3 else model_path.stem
+    algo = parts[3] if len(parts) == 4 else "ppo"
     if not name:
         raise ValueError("RL controller display name must not be empty")
+    if algo not in {"ppo", "maskable_ppo"}:
+        raise ValueError("RL controller algo must be ppo or maskable_ppo")
 
     def factory() -> harness.Controller:
         from controllers.rl import RLController
 
-        return RLController(str(model_path))
+        return RLController(str(model_path), algo=algo)
 
     return name, factory
 

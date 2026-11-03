@@ -37,9 +37,13 @@ class TrafficSignalVecEnv(VecEnv):
     def __init__(
         self, scenario: ScenarioConfig, profile_name: str, seed: int = 0,
         decision_interval_s: float = 10.0, sumo_binary: Path | None = None,
+        reward_mode: str = "waiting",
     ) -> None:
         if not math.isfinite(decision_interval_s) or decision_interval_s <= 0:
             raise ValueError("decision_interval_s must be finite and positive")
+        if reward_mode not in {"waiting", "pressure"}:
+            raise ValueError("reward_mode must be waiting or pressure")
+        self.reward_mode = reward_mode
         self.scenario = scenario
         self.profile_name = profile_name
         self.profile = scenario.demand_profiles[profile_name]
@@ -84,6 +88,7 @@ class TrafficSignalVecEnv(VecEnv):
             self.phases: list[tuple[str, ...]] = []
             self.green_phases: list[list[int]] = []
             self.lanes: list[tuple[str, ...]] = []
+            self.outgoing_lanes: list[tuple[str, ...]] = []
             light = self.traci.trafficlight
             for tls in self.tls_ids:
                 logic = next(logic for logic in light.getAllProgramLogics(tls)
@@ -96,6 +101,9 @@ class TrafficSignalVecEnv(VecEnv):
                 self.phases.append(phases)
                 self.green_phases.append(greens)
                 self.lanes.append(tuple(light.getControlledLanes(tls)))
+                self.outgoing_lanes.append(tuple(sorted({
+                    link[1] for links in light.getControlledLinks(tls) for link in links
+                })))
             self._states = [light.getRedYellowGreenState(tls) for tls in self.tls_ids]
             now = float(self.traci.simulation.getTime())
             self._since = [now - light.getSpentDuration(tls) for tls in self.tls_ids]
@@ -160,6 +168,12 @@ class TrafficSignalVecEnv(VecEnv):
         self.reset_infos = [{} for _ in self.tls_ids]
         return self._observations()
 
+    def action_masks(self) -> np.ndarray:
+        """Valid local green-phase indices for every intersection slot."""
+        return np.arange(self.MAX_GREEN_PHASES)[None, :] < np.array(
+            [len(phases) for phases in self.green_phases]
+        )[:, None]
+
     def step_async(self, actions: np.ndarray) -> None:
         array = np.asarray(actions)
         if array.shape != (self.num_envs,):
@@ -173,6 +187,11 @@ class TrafficSignalVecEnv(VecEnv):
         now = float(self.traci.simulation.getTime())
         for i, tls in enumerate(self.tls_ids):
             # Policy indices enumerate only greens; SafetyGate requires full-program indices.
+            # Modulo-alias preserved as the unmasked default (matches every model trained
+            # before action masking existed -- changing this would silently invalidate
+            # their learned action->phase mapping). Only correctly masked policies (which
+            # never emit an out-of-range index) should rely on the alternative; see
+            # controllers/rl.py / action_masks() for the real fix to the aliasing problem.
             target = self.green_phases[i][int(actions[i]) % len(self.green_phases[i])]
             self.safety_gate.request_phase_change(tls, target, now)
         self._update_states(now)
@@ -183,12 +202,22 @@ class TrafficSignalVecEnv(VecEnv):
             dt = self._advance()
             # Poll vehicles on unique incoming lanes each step; cap their current waiting
             # duration by dt to count only this interval, even when an old queue disperses.
+            if self.reward_mode != "waiting":
+                continue
             for i, lanes in enumerate(self.lanes):
                 rewards[i] -= sum(
                     min(dt, max(0.0, self.traci.vehicle.getWaitingTime(vehicle)))
                     for lane in set(lanes)
                     for vehicle in self.traci.lane.getLastStepVehicleIDs(lane)
                 )
+        if self.reward_mode == "pressure":
+            for i, lanes in enumerate(self.lanes):
+                incoming = sum(self.traci.lane.getLastStepVehicleNumber(lane)
+                               for lane in set(lanes))
+                outgoing = sum(self.traci.lane.getLastStepVehicleNumber(lane)
+                               for lane in self.outgoing_lanes[i])
+                # Negative absolute pressure rewards balanced queues in either direction.
+                rewards[i] = -abs(incoming - outgoing)
         obs = self._observations()
         done = self._ended()
         dones = np.full(self.num_envs, done, dtype=bool)
@@ -224,6 +253,9 @@ class TrafficSignalVecEnv(VecEnv):
         selected = list(self._get_indices(indices))
         if not selected:
             return []
+        if method_name == "action_masks":
+            masks = self.action_masks()
+            return [masks[i] for i in selected]
         result = getattr(self, method_name)(*method_args, **method_kwargs)
         return [result for _ in selected]
 

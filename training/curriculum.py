@@ -114,7 +114,8 @@ class MasteryTracker:
 class MasteryCurriculumVecEnv(TrafficSignalVecEnv):
     """Picks its demand stage from a MasteryTracker's current stage_index at every
     reset() -- including the one SB3 issues automatically at each episode boundary --
-    rather than from training-progress fraction.
+    rather than from training-progress fraction. Inherits action_masks() and accepts
+    reward_mode through kwargs, including across stage resets.
     """
 
     def __init__(

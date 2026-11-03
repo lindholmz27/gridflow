@@ -175,25 +175,28 @@ def test_parse_baseline(name: str) -> None:
         assert factory() is not factory()
 
 
-@pytest.mark.parametrize(("spec", "expected"), [
-    ("rl:training/models/policy.zip", "policy"),
-    ("rl:training/models/policy.zip:rl_v1", "rl_v1"),
+@pytest.mark.parametrize(("spec", "expected", "expected_algo"), [
+    ("rl:training/models/policy.zip", "policy", "ppo"),
+    ("rl:training/models/policy.zip:rl_v1", "rl_v1", "ppo"),
+    ("rl:training/models/policy.zip:rl_v1:maskable_ppo", "rl_v1", "maskable_ppo"),
 ])
-def test_parse_rl(spec: str, expected: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_parse_rl(
+    spec: str, expected: str, expected_algo: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import controllers.rl
 
-    paths: list[str] = []
+    calls: list[tuple[str, str]] = []
 
     class Controller:
-        def __init__(self, model_path: str) -> None:
-            paths.append(model_path)
+        def __init__(self, model_path: str, algo: str = "ppo") -> None:
+            calls.append((model_path, algo))
 
     monkeypatch.setattr(controllers.rl, "RLController", Controller)
     name, factory = _parse_controller_spec(spec)
     assert name == expected
-    assert paths == []
+    assert calls == []
     assert factory() is not factory()
-    assert paths == ["training/models/policy.zip"] * 2
+    assert calls == [("training/models/policy.zip", expected_algo)] * 2
 
 
 @pytest.mark.parametrize(("spec", "message"), [
@@ -201,7 +204,8 @@ def test_parse_rl(spec: str, expected: str, monkeypatch: pytest.MonkeyPatch) -> 
     ("rl", "RL controller spec must be"),
     ("rl:", "RL controller spec must be"),
     ("rl:policy.zip:", "RL controller spec must be"),
-    ("rl:policy.zip:name:extra", "RL controller spec must be"),
+    ("rl:policy.zip:name:extra", "RL controller algo must be"),
+    ("rl:policy.zip:name:maskable_ppo:extra", "RL controller spec must be"),
 ])
 def test_parse_invalid_controller(spec: str, message: str) -> None:
     with pytest.raises(ValueError, match=message):

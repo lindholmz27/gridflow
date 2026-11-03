@@ -97,3 +97,41 @@ def test_ppo_smoke(env: TrafficSignalVecEnv) -> None:
                 policy_kwargs={"net_arch": [16]}, device="cpu", seed=0)
     model.learn(total_timesteps=208)
     assert model.num_timesteps >= 208
+
+
+def test_action_masks(env: TrafficSignalVecEnv) -> None:
+    from stable_baselines3.common.vec_env import VecMonitor
+
+    masks = env.action_masks()
+    assert masks.shape == (30, 4)
+    assert masks.dtype == np.bool_
+    for count in (1, 2, 4):
+        index = next(i for i, phases in enumerate(env.green_phases) if len(phases) == count)
+        assert masks[index].tolist() == [j < count for j in range(4)]
+    # Contrib stacks env_method results through VecMonitor, one mask per slot.
+    assert np.array_equal(np.stack(VecMonitor(env).env_method("action_masks")), masks)
+    assert np.array_equal(np.stack(env.env_method("action_masks", indices=[2, 0])), masks[[2, 0]])
+
+
+def test_pressure_reward(scenario: ScenarioConfig, monkeypatch) -> None:
+    results = {}
+    for mode in ("waiting", "pressure"):
+        instance = TrafficSignalVecEnv(scenario, "short", reward_mode=mode)
+        try:
+            instance.reset()
+            # Identical scripted lane/vehicle measurements for both reward modes.
+            with monkeypatch.context() as patch:
+                patch.setattr(instance.traci.lane, "getLastStepVehicleIDs", lambda lane: ("queued",))
+                patch.setattr(instance.traci.vehicle, "getWaitingTime", lambda vehicle: 10.0)
+                patch.setattr(instance.traci.lane, "getLastStepVehicleNumber", lambda lane: 2)
+                results[mode] = instance.step(np.zeros(instance.num_envs, dtype=int))[1]
+            if mode == "pressure":
+                expected = [-abs(2 * len(set(incoming)) - 2 * len(outgoing))
+                            for incoming, outgoing in zip(instance.lanes, instance.outgoing_lanes)]
+                assert np.array_equal(results[mode], expected)
+                with monkeypatch.context() as patch:
+                    patch.setattr(instance.traci.lane, "getLastStepVehicleNumber", lambda lane: 0)
+                    assert not instance.step(np.zeros(instance.num_envs, dtype=int))[1].any()
+        finally:
+            instance.close()
+    assert not np.array_equal(results["waiting"], results["pressure"])
