@@ -306,3 +306,52 @@ def test_corrupted_latest_checkpoint_falls_back_to_fresh(server: Server) -> None
         frames, done = frames_until_done(ws)
     assert done["type"] == "done"
     assert frames[0]["resumed_from_timesteps"] == 0
+
+
+def test_visual_ticks_are_paced_without_catchup(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from dashboard.backend import training_stream
+
+    session = LiveTrainingSession(Path('unused'), 'off_peak', 1)
+    clock = [10.0]
+    waits = []
+
+    def wait(delay: float) -> None:
+        waits.append(delay)
+        clock[0] += delay
+
+    monkeypatch.setattr(training_stream.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(session._stop, 'wait', wait)
+    monkeypatch.setattr(training_stream, '_collect_vehicles', lambda _: [])
+    env = SimpleNamespace(
+        scenario=SimpleNamespace(step_length_s=0.1),
+        profile=SimpleNamespace(warmup_s=0), tls_ids=[],
+        traci=SimpleNamespace(simulation=SimpleNamespace(getTime=lambda: 1.0)),
+    )
+    messages = session.subscribe()
+    session._emit_tick(env)
+    session._emit_tick(env)
+    assert waits == pytest.approx([0.05])
+    # A slow policy update starts a fresh cadence instead of a catch-up burst.
+    clock[0] += 2.0
+    session._emit_tick(env)
+    assert len(waits) == 1
+    session._emit_tick(env)
+    assert waits == pytest.approx([0.05, 0.05])
+    assert messages.qsize() == 4
+
+
+def test_visual_ticks_skip_warmup(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    session = LiveTrainingSession(Path('unused'), 'off_peak', 1)
+    session._last_visual_tick = 10.0
+    monkeypatch.setattr(session._stop, 'wait', lambda _: pytest.fail('Warmup was paced'))
+    env = SimpleNamespace(
+        profile=SimpleNamespace(warmup_s=900),
+        traci=SimpleNamespace(simulation=SimpleNamespace(getTime=lambda: 100.0)),
+    )
+    messages = session.subscribe()
+    session._emit_tick(env)
+    assert messages.empty()
+    assert session._last_visual_tick is None

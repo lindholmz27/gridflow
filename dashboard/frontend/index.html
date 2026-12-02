@@ -185,7 +185,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0f14);
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1, 20000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 container.appendChild(renderer.domElement);
 const controls = new OrbitControls(camera, renderer.domElement);
@@ -353,23 +353,45 @@ function buildNetwork(network) {
 // would otherwise attach one vehicle's trail history to a different vehicle.
 const TRAIL_LENGTH = 10;
 const vehicleGeometry = new THREE.BoxGeometry(4, 2, 2);
-const vehicles = new Map(); // id -> { mesh, trail: [[x,z],...], trailLine }
+const vehicles = new Map(); // id -> { mesh, trail: [[x,z],...], trailLine, trailPositions }
 const connectorGroup = new THREE.Group();
 scene.add(connectorGroup);
+
+// Trail and connector lines are high-churn (every vehicle, every render step), so their
+// geometry is a persistent Float32Array buffer updated in place (attribute.needsUpdate +
+// setDrawRange) rather than disposed and reallocated each frame. At realistic vehicle
+// counts (~100 concurrent), the old dispose-and-recreate-every-frame pattern caused
+// measured multi-hundred-ms main-thread stalls (GC/allocator pressure) -- confirmed via
+// a real FPS/frame-time measurement against a live-density recording before this fix.
+let connectorCapacityPoints = 0; // in points (3 floats each), grow-only
+let connectorPositions = new Float32Array(0);
+const connectorGeometry = new THREE.BufferGeometry();
 let connectorLines = new THREE.LineSegments(
-  new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.35 }),
+  connectorGeometry, new THREE.LineBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.35 }),
 );
 connectorGroup.add(connectorLines);
+
+function ensureConnectorCapacity(pointsNeeded) {
+  if (pointsNeeded <= connectorCapacityPoints) return;
+  connectorCapacityPoints = Math.max(pointsNeeded, connectorCapacityPoints * 2, 16);
+  connectorPositions = new Float32Array(connectorCapacityPoints * 3);
+  connectorGeometry.setAttribute("position", new THREE.BufferAttribute(connectorPositions, 3));
+}
+ensureConnectorCapacity(16);
 
 function vehicleEntry(id) {
   let entry = vehicles.get(id);
   if (!entry) {
     const mesh = new THREE.Mesh(vehicleGeometry, new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
+    const trailGeometry = new THREE.BufferGeometry();
+    const trailPositions = new Float32Array(TRAIL_LENGTH * 3);
+    trailGeometry.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
+    trailGeometry.setDrawRange(0, 0);
     const trailLine = new THREE.Line(
-      new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.45 }),
+      trailGeometry, new THREE.LineBasicMaterial({ color: 0x4ade80, transparent: true, opacity: 0.45 }),
     );
     scene.add(mesh, trailLine);
-    entry = { mesh, trail: [], trailLine };
+    entry = { mesh, trail: [], trailLine, trailPositions };
     vehicles.set(id, entry);
   }
   return entry;
@@ -377,7 +399,8 @@ function vehicleEntry(id) {
 
 function renderStep(step) {
   const seen = new Set();
-  const connectorPoints = [];
+  let connectorPointCount = 0;
+  const connectorScratch = []; // flat [x,y,z, x,y,z, ...], written into the real buffer once sized
   for (const [id, x, y, angle, speed, state] of step.vehicles) {
     seen.add(id);
     const entry = vehicleEntry(id);
@@ -392,9 +415,15 @@ function renderStep(step) {
     entry.trail.push([px, pz]);
     if (entry.trail.length > TRAIL_LENGTH) entry.trail.shift();
     if (entry.trail.length >= 2) {
-      const points = entry.trail.map(([tx, tz]) => new THREE.Vector3(tx, 0.3, tz));
-      entry.trailLine.geometry.dispose();
-      entry.trailLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
+      const positions = entry.trailPositions;
+      for (let i = 0; i < entry.trail.length; i++) {
+        const [tx, tz] = entry.trail[i];
+        positions[i * 3] = tx;
+        positions[i * 3 + 1] = 0.3;
+        positions[i * 3 + 2] = tz;
+      }
+      entry.trailLine.geometry.attributes.position.needsUpdate = true;
+      entry.trailLine.geometry.setDrawRange(0, entry.trail.length);
       entry.trailLine.material.color.setHex(color);
       entry.trailLine.visible = true;
     }
@@ -402,7 +431,8 @@ function renderStep(step) {
     if (state === "stopped") {
       const nearest = nearestTls(px, pz);
       if (nearest) {
-        connectorPoints.push(new THREE.Vector3(px, 1, pz), new THREE.Vector3(nearest.x, 1, nearest.z));
+        connectorScratch.push(px, 1, pz, nearest.x, 1, nearest.z);
+        connectorPointCount += 2;
       }
     }
   }
@@ -413,8 +443,10 @@ function renderStep(step) {
     vehicles.delete(id);
   }
 
-  connectorLines.geometry.dispose();
-  connectorLines.geometry = new THREE.BufferGeometry().setFromPoints(connectorPoints);
+  ensureConnectorCapacity(connectorPointCount);
+  connectorPositions.set(connectorScratch, 0);
+  connectorGeometry.attributes.position.needsUpdate = true;
+  connectorGeometry.setDrawRange(0, connectorPointCount);
 
   const signalById = new Map(step.signals);
   for (const group of tlsGroup.children) {
@@ -430,8 +462,13 @@ function renderStep(step) {
   metricCount.textContent = step.vehicles.length;
 }
 
+let pendingLiveStep = null;
 function animate() {
   requestAnimationFrame(animate);
+  if (pendingLiveStep && tabLive.classList.contains("active")) {
+    renderStep(pendingLiveStep);
+    pendingLiveStep = null;
+  }
   controls.update();
   renderer.render(scene, camera);
 }
@@ -620,11 +657,11 @@ async function ensureLiveNetwork() {
 function handleLiveMessage(event) {
   const msg = JSON.parse(event.data);
   if (msg.type === "tick") {
-    renderStep(msg);
+    pendingLiveStep = msg;
     return;
   }
   if (msg.type === "frame") {
-    renderStep(msg);
+    pendingLiveStep = msg;
     metricModeLabel.textContent = "TRAINING";
     metricController.textContent = msg.resumed_from_timesteps > 0
       ? `${msg.timesteps} lifetime (+${msg.timesteps - msg.resumed_from_timesteps} this run)`
@@ -727,6 +764,7 @@ async function syncLiveStatus() {
 }
 
 function switchMode(mode) {
+  pendingLiveStep = null;
   const live = mode === "live";
   tabReplay.classList.toggle("active", !live);
   tabLive.classList.toggle("active", live);

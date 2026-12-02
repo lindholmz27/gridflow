@@ -41,13 +41,13 @@ def vehicle_state(speed: float, max_speed: float) -> str:
 
 def main() -> None:
     sys.path.append(str(ROOT))
-    from scenarios.config import load_scenario, write_sumocfg
+    from scenarios.config import load_scenario, write_sumocfg, sumo_executable_name
 
     scenario = load_scenario(SCENARIO_YAML)
     write_sumocfg(scenario, "am_rush", SUMOCFG)
 
     net = sumolib.net.readNet(str(NET_PATH))
-    sumo_bin = Path(os.environ["SUMO_BIN"]) / "sumo"
+    sumo_bin = Path(os.environ["SUMO_BIN"]) / sumo_executable_name("sumo")
 
     fig, axes = plt.subplots(1, len(SNAPSHOT_TIMES), figsize=(22, 6), facecolor="#0b0f14")
 

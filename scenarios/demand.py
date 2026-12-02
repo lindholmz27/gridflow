@@ -13,6 +13,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
+from scenarios.config import sumo_executable_name
 
 
 # Uniform random origin/destination sampling doesn't respect one-way directionality,
@@ -102,7 +103,7 @@ def generate_routes(
     if not sumo_home or not sumo_bin:
         raise RuntimeError("Set SUMO_HOME and SUMO_BIN in the environment or repo .env.")
     random_trips = Path(sumo_home) / "tools" / "randomTrips.py"
-    router = Path(sumo_bin) / "duarouter"
+    router = Path(sumo_bin) / sumo_executable_name("duarouter")
     help_output = _run([sys.executable, str(random_trips), "--help"])
     end = profile.duration_s + profile.warmup_s
 

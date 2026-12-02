@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from scenarios.config import sumo_executable_name
 from scenarios.demand import MIN_ROUTED_FRACTION, _count, _run
 
 
@@ -47,7 +48,7 @@ def generate_comprehensive_trips(
     sumo_bin = os.environ.get("SUMO_BIN")
     if not sumo_home or not sumo_bin:
         raise RuntimeError("Set SUMO_HOME and SUMO_BIN in the environment or repo .env.")
-    router = Path(sumo_bin) / "duarouter"
+    router = Path(sumo_bin) / sumo_executable_name("duarouter")
     by_street: dict[str, list[str]] = defaultdict(list)
     for edge, street in sorted(edge_groups.items()):
         by_street[street].append(edge)

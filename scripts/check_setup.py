@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+from scenarios.config import sumo_executable_name
 
 load_dotenv()
 
@@ -18,7 +19,7 @@ if not sumo_home:
 sys.path.append(str(Path(sumo_home) / "tools"))
 import traci  # noqa: E402
 
-SUMO_BIN = Path(os.environ["SUMO_BIN"]) / "sumo"
+SUMO_BIN = Path(os.environ["SUMO_BIN"]) / sumo_executable_name("sumo")
 SCENARIO = Path(__file__).parent.parent / "scenarios" / "_m0_smoketest" / "sumo.sumocfg"
 
 traci.start([str(SUMO_BIN), "-c", str(SCENARIO)])

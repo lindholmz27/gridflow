@@ -8,7 +8,7 @@ from typing import Protocol
 from dotenv import load_dotenv
 
 from benchmark.metrics import RunMetrics, _Accumulator, _VehicleMetrics
-from scenarios.config import ScenarioConfig, write_sumocfg
+from scenarios.config import ScenarioConfig, write_sumocfg, sumo_executable_name
 
 
 class Controller(Protocol):
@@ -44,7 +44,7 @@ def run_benchmark(
         sumo_bin = os.environ.get("SUMO_BIN")
         if not sumo_bin:
             raise RuntimeError("SUMO_BIN not set. Set it in the environment or repo .env.")
-        sumo_binary = Path(sumo_bin) / "sumo"
+        sumo_binary = Path(sumo_bin) / sumo_executable_name("sumo")
 
     metrics = _Accumulator()
     vehicles: dict[str, _VehicleMetrics] = {}

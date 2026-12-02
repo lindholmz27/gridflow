@@ -116,6 +116,7 @@ class LiveTrainingSession:
         self._lock = threading.RLock()
         self._dial = DemandDial()
         self._stop = threading.Event()
+        self._last_visual_tick: float | None = None
         self._thread: threading.Thread | None = None
         self._subscribers: set[queue.Queue[dict[str, Any]]] = set()
         self._status: dict[str, Any] = {
@@ -189,6 +190,20 @@ class LiveTrainingSession:
             self._broadcast(message)
 
     def _emit_tick(self, env) -> None:
+        # PPO resets the environment before learning and at episode boundaries.
+        # Warmup must run at full speed, not at the viewer's presentation pace.
+        if env.traci.simulation.getTime() < env.profile.warmup_s:
+            self._last_visual_tick = None
+            return
+        # Pace live training at 2 simulated seconds per wall-clock second.
+        # Use a monotonic clock and never catch up in bursts after PPO updates.
+        interval = env.scenario.step_length_s / 2.0
+        now = time.monotonic()
+        if self._last_visual_tick is not None:
+            remaining = interval - (now - self._last_visual_tick)
+            if remaining > 0:
+                self._stop.wait(remaining)
+        self._last_visual_tick = time.monotonic()
         message = {
             "type": "tick", "t": float(env.traci.simulation.getTime()),
             "vehicles": _collect_vehicles(env.traci),
@@ -202,6 +217,9 @@ class LiveTrainingSession:
         terminal: dict[str, Any]
         try:
             scenario = load_scenario(self.scenario_path)
+            # Smaller physical steps give the viewer 20 position updates/second
+            # at 2x speed; decision intervals remain in simulation seconds.
+            scenario.step_length_s = min(scenario.step_length_s, 0.1)
             env = LiveDemandVecEnv(
                 scenario, self.profile_name, self._dial, seed=self.seed,
                 decision_interval_s=self.decision_interval_s,

@@ -165,6 +165,21 @@ export default function App() {
     let cancelled = false
     let timer
     let syncing = false
+    let pendingFrame = null
+    let renderHandle = null
+
+    // Consume only the newest position snapshot per display frame. Training
+    // statistics below still process every decision message.
+    function queueFrame(msg) {
+      setLiveMessage('')
+      pendingFrame = msg
+      if (renderHandle !== null) return
+      renderHandle = requestAnimationFrame(() => {
+        renderHandle = null
+        setLiveFrame(pendingFrame)
+        pendingFrame = null
+      })
+    }
     setChecking(true)
     setLiveMessage('')
     setConnection('Checking session')
@@ -185,19 +200,21 @@ export default function App() {
       ws.onopen = () => {
         if (!cancelled) {
           setConnection('Connected')
-          setLiveMessage('')
+          setLiveMessage('Preparing traffic simulation…')
         }
       }
       ws.onmessage = (event) => {
         if (cancelled || socket.current !== ws) return
         try {
           const msg = JSON.parse(event.data)
-          if (msg.type === 'frame') {
+          if (msg.type === 'tick') {
+            queueFrame(msg)
+          } else if (msg.type === 'frame') {
             if (msg.timesteps <= (history.current.steps.at(-1) ?? -1)) history.current = freshHistory()
             appendHistory(history.current, msg)
             setRevision((v) => v + 1)
             setLiveStats(msg)
-            setLiveFrame(msg)
+            queueFrame(msg)
             setRunning(true)
             if (!demandManualRef.current) setDemand(msg.demand_fraction)
           } else if (msg.type === 'done' || msg.type === 'error') {
@@ -255,6 +272,7 @@ export default function App() {
     return () => {
       cancelled = true
       clearInterval(timer)
+      if (renderHandle !== null) cancelAnimationFrame(renderHandle)
       document.removeEventListener('visibilitychange', onVisible)
       syncRef.current = null
       const ws = socket.current

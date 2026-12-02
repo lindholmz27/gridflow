@@ -13,7 +13,7 @@ from stable_baselines3.common.vec_env import VecEnv
 from stable_baselines3.common.vec_env.base_vec_env import VecEnvIndices, VecEnvStepReturn
 
 from controllers.base import SafetyGate
-from scenarios.config import ScenarioConfig, write_sumocfg
+from scenarios.config import ScenarioConfig, write_sumocfg, sumo_executable_name
 
 
 def _traci() -> ModuleType:
@@ -54,7 +54,7 @@ class TrafficSignalVecEnv(VecEnv):
             sumo_bin = os.environ.get("SUMO_BIN")
             if not sumo_bin:
                 raise RuntimeError("SUMO_BIN not set. Set it in the environment or repo .env.")
-            sumo_binary = Path(sumo_bin) / "sumo"
+            sumo_binary = Path(sumo_bin) / sumo_executable_name("sumo")
         self.sumo_binary = sumo_binary
         self.safety_gate = SafetyGate()
         self.render_mode = None

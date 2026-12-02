@@ -21,8 +21,18 @@ SCENARIO_YAML_PATH = SCENARIO_DIR / "scenario.yaml"
 ACTUATED_PROGRAMS_PATH = SCENARIO_DIR / "network" / "actuated_programs.xml"
 
 CATEGORY_RATES_VEH_PER_HOUR = {
-    "am_rush": {"avenue": 250.0, "cross_street": 85.0},
-    "off_peak": {"avenue": 100.0, "cross_street": 35.0},
+    # Raised from {250, 85}/{100, 35} after a real empirical stress test (actuated
+    # controller, varying multipliers, watching for teleports/gridlock/non-draining
+    # runs) found the true capacity knee for this corridor: am_rush drains cleanly up
+    # to 3x its old rate (~117 peak concurrent vehicles) and fails to drain at 4x;
+    # off_peak drains up to 7x (~72-107 peak concurrent depending on seed) and fails
+    # at 8x. These are that tested ceiling, not a cushioned margin below it -- see
+    # docs/NEEDS_YOUR_INPUT.md for the full investigation (including why the earlier,
+    # much lower rates were NOT a map-data bug: Park Avenue is genuinely the only
+    # two-way avenue among Madison/3rd/Lexington/Park in this corridor, a real NYC
+    # one-way-grid constraint, not something to patch).
+    "am_rush": {"avenue": 750.0, "cross_street": 255.0},
+    "off_peak": {"avenue": 700.0, "cross_street": 245.0},
 }
 
 

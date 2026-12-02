@@ -22,3 +22,5 @@ recordings_legacy_13tls/
 # live Overpass API queries, which proved unreliable -- see commit history). ~1.8GB,
 # never needed in version control; only the cropped per-scenario .osm.xml is committed.
 scenarios/*/network/geofabrik/
+training/models_legacy_old_demand/
+recordings_legacy_old_demand/

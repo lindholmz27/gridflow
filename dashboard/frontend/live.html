@@ -263,24 +263,58 @@ function CameraRig({span}) {
   useEffect(() => {camera.position.set(0,span*.72,span*.92);camera.lookAt(0,0,0);camera.updateProjectionMatrix();},[camera,span]);
   return <OrbitControls makeDefault enableDamping minDistance={span*.1} maxDistance={span*2.5} target={[0,0,0]}/>;
 }
-function Vehicle({vehicle,center,resetKey,shadowTexture}) {
-  const trail = useRef([]), line = useRef();
-  const [id,x,y,angle,,state] = vehicle, color = COLORS[state] || '#8a97a6';
-  useEffect(() => {trail.current = [];},[resetKey]);
+function Vehicle({ vehicle, center, resetKey, shadowTexture }) {
+  const trail = useRef([])
+  const trailGeometry = useRef(null)
+  if (trailGeometry.current === null) {
+    const buffer = new THREE.BufferGeometry()
+    buffer.setAttribute('position', new THREE.BufferAttribute(new Float32Array(30), 3))
+    buffer.setDrawRange(0, 0)
+    trailGeometry.current = buffer
+  }
   useEffect(() => {
-    trail.current.push(new THREE.Vector3(x-center[0],.3,y-center[1]));
-    if(trail.current.length>10) trail.current.shift();
-    const geometry = new THREE.BufferGeometry().setFromPoints(trail.current);
-    const previous = line.current.geometry;
-    line.current.geometry = geometry; previous.dispose();
-    return () => geometry.dispose();
-  },[vehicle,center,resetKey]);
-  return <group>
-    <mesh position={[x-center[0],.14,y-center[1]]} rotation={[-Math.PI/2,0,-angle*Math.PI/180]}><planeGeometry args={[6.5,4]}/><meshBasicMaterial map={shadowTexture} transparent opacity={.5} depthWrite={false} toneMapped={false}/></mesh>
-    <mesh position={[x-center[0],1,y-center[1]]} rotation={[0,-angle*Math.PI/180,0]}><boxGeometry args={[4,2,2]}/><meshBasicMaterial color={color} toneMapped={false}/></mesh>
-    <line ref={line}><bufferGeometry/><lineBasicMaterial color={color} transparent opacity={.45}/></line>
-  </group>;
+    const geometry = trailGeometry.current
+    return () => geometry.dispose()
+  }, [])
+  const [, x, y, angle, , state] = vehicle
+  const color = COLORS[state] || '#8a97a6'
+
+  // A new replay scrub / live-training run gets a fresh resetKey (see trailEpoch in
+  // App.jsx) so trails don't visually "teleport" across a jump in time.
+  useEffect(() => {
+    trail.current = []
+  }, [resetKey])
+
+  useEffect(() => {
+    trail.current.push(new THREE.Vector3(x - center[0], 0.3, y - center[1]))
+    if (trail.current.length > 10) trail.current.shift()
+    const geometry = trailGeometry.current
+    const positions = geometry.attributes.position
+    trail.current.forEach((point, i) => positions.setXYZ(i, point.x, point.y, point.z))
+    positions.needsUpdate = true
+    geometry.setDrawRange(0, trail.current.length)
+    geometry.computeBoundingSphere()
+  }, [vehicle, x, y, center, resetKey])
+
+  return (
+    <group>
+      <mesh position={[x - center[0], 0.14, y - center[1]]} rotation={[-Math.PI / 2, 0, (-angle * Math.PI) / 180]}>
+        <planeGeometry args={[6.5, 4]} />
+        <meshBasicMaterial map={shadowTexture} transparent opacity={0.5} depthWrite={false} toneMapped={false} />
+      </mesh>
+      <mesh position={[x - center[0], 1, y - center[1]]} rotation={[0, (-angle * Math.PI) / 180, 0]}>
+        <boxGeometry args={[4, 2, 2]} />
+        <meshBasicMaterial color={color} toneMapped={false} />
+      </mesh>
+      {/* The ref owns a stable Three.js resource, not reactive UI state. */}
+      {/* eslint-disable-next-line react/refs */}
+      <line geometry={trailGeometry.current} dispose={null}>
+        <lineBasicMaterial color={color} transparent opacity={0.45} />
+      </line>
+    </group>
+  )
 }
+
 function Signal({tls,state,center}) {
   const active = state == null ? -1 : /[Gg]/.test(state)?2:/[yY]/.test(state)?1:/[rR]/.test(state)?0:-1;
   const colors = [COLORS.stopped,COLORS.slowing,COLORS.moving];
@@ -439,6 +473,15 @@ function App() {
     actionGeneration.current++;
     if(mode !== 'live') return;
     let cancelled = false, timer, syncing = false;
+    let pendingFrame = null, renderHandle = null;
+    function queueFrame(msg) {
+      setLiveMessage('');
+      pendingFrame = msg;
+      if(renderHandle !== null) return;
+      renderHandle = requestAnimationFrame(() => {
+        renderHandle = null;setLiveFrame(pendingFrame);pendingFrame = null;
+      });
+    }
     setChecking(true);setLiveMessage('');setConnection('Checking session');setLiveFrame(null);
     getNetwork('midtown_east').then(n => {if(!cancelled) setLiveNetwork(n);}).catch(e => {if(!cancelled) setLiveMessage(e.message);});
     function connect() {
@@ -446,14 +489,16 @@ function App() {
       setConnection('Connecting');
       const ws = new WebSocket(`${location.protocol === 'https:'?'wss:':'ws:'}//${location.host}/api/training/stream`);
       socket.current = ws;
-      ws.onopen = () => {if(!cancelled) {setConnection('Connected');setLiveMessage('');}};
+      ws.onopen = () => {if(!cancelled) {setConnection('Connected');setLiveMessage('Preparing traffic simulation…');}};
       ws.onmessage = event => {
         if(cancelled || socket.current !== ws) return;
         try {
           const msg = JSON.parse(event.data);
-          if(msg.type === 'frame') {
+          if(msg.type === 'tick') {
+            queueFrame(msg);
+          } else if(msg.type === 'frame') {
             if(msg.timesteps <= (history.current.steps.at(-1) ?? -1)) history.current = freshHistory();
-            appendHistory(history.current,msg);setRevision(v => v+1);setLiveStats(msg);setLiveFrame(msg);setRunning(true);
+            appendHistory(history.current,msg);setRevision(v => v+1);setLiveStats(msg);queueFrame(msg);setRunning(true);
             if(!demandManualRef.current) setDemand(msg.demand_fraction);
           } else if(msg.type === 'done' || msg.type === 'error') {
             setRunning(false);setConnection(msg.type === 'done'?'Finished':'Error');
@@ -480,7 +525,7 @@ function App() {
     void sync();timer = setInterval(sync,3000);
     const onVisible = () => {if(document.visibilityState === 'visible') void sync();};
     document.addEventListener('visibilitychange',onVisible);
-    return () => {cancelled = true;clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);syncRef.current = null;const ws = socket.current;socket.current = null;if(ws) ws.close();};
+    return () => {cancelled = true;if(renderHandle !== null) cancelAnimationFrame(renderHandle);clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);syncRef.current = null;const ws = socket.current;socket.current = null;if(ws) ws.close();};
   },[mode]);
   async function start() {
     const count = Number(timesteps);
@@ -526,7 +571,7 @@ function App() {
           <div className="stat"><span className="label">Avg wait / car</span><strong>{Number.isFinite(stats.waiting_time_per_vehicle)?stats.waiting_time_per_vehicle.toFixed(1):'—'} <small>{live?'sec':''}</small></strong></div>
         </section>
         <div className="scene" aria-label="Interactive 3D traffic network">
-          <SceneBoundary><Canvas camera={{fov:50,near:1,far:20000,position:[0,1000,500]}} dpr={[1,2]} gl={{antialias:true}} fallback={<div className="notice">WebGL is unavailable in this browser.</div>}><color attach="background" args={['#0b0f14']}/>{network && <SceneContent key={mode+':'+(live?'midtown_east':selected?.scenario_name)} network={network} frame={frame} resetKey={trailEpoch}/>}</Canvas></SceneBoundary>
+          <SceneBoundary><Canvas camera={{fov:50,near:1,far:20000,position:[0,1000,500]}} dpr={[1,1.5]} gl={{antialias:true}} fallback={<div className="notice">WebGL is unavailable in this browser.</div>}><color attach="background" args={['#0b0f14']}/>{network && <SceneContent key={mode+':'+(live?'midtown_east':selected?.scenario_name)} network={network} frame={frame} resetKey={trailEpoch}/>}</Canvas></SceneBoundary>
           <div className="scene-top"><span className="scene-badge">{(live?'midtown_east':selected?.scenario_name || 'Street network').replaceAll('_',' ').toUpperCase()}</span><span className="scene-badge">{live?'LIVE TRAINING':'RECORDED REPLAY'}</span></div>
           {message && <div className="notice" role="status">{message}</div>}
           <div className="scene-bottom"><div className="legend">{Object.entries(COLORS).map(([label,color]) => <span key={label}><i className="dot" style={{background:color}}/>{label}</span>)}</div><span>Drag to orbit · Scroll to zoom · Right-drag to pan</span></div>

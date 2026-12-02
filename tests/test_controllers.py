@@ -8,6 +8,7 @@ import pytest
 
 from controllers.base import Controller, SafetyGate, SafetyLimits, _traci
 from controllers.fixed_time import FixedTimeController
+from scenarios.config import sumo_executable_name
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +19,7 @@ ACTUATED_PROGRAMS = ROOT / "scenarios" / "midtown_east" / "network" / "actuated_
 @pytest.fixture
 def simulation() -> Iterator[ModuleType]:
     traci = _traci()
-    binary = Path(os.environ["SUMO_BIN"]) / "sumo"
+    binary = Path(os.environ["SUMO_BIN"]) / sumo_executable_name("sumo")
     traci.start([str(binary), "-n", str(NETWORK), "--no-step-log", "true"])
     try:
         assert traci.trafficlight.getIDList()
@@ -90,7 +91,7 @@ def test_fixed_time_forces_static_program_over_other_loaded_programs() -> None:
     # controller.reset() runs at all. FixedTimeController must force "0" explicitly.
     assert ACTUATED_PROGRAMS.is_file(), "run scenarios.build_actuated_programs first"
     traci = _traci()
-    binary = Path(os.environ["SUMO_BIN"]) / "sumo"
+    binary = Path(os.environ["SUMO_BIN"]) / sumo_executable_name("sumo")
     traci.start([
         str(binary), "-n", str(NETWORK), "-a", str(ACTUATED_PROGRAMS), "--no-step-log", "true",
     ])

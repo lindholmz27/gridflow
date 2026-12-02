@@ -1,5 +1,6 @@
 import argparse
 import math
+import platform
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -7,6 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+
+def sumo_executable_name(name: str) -> str:
+    return f"{name}.exe" if platform.system() == "Windows" else name
 
 
 @dataclass

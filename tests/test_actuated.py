@@ -9,6 +9,7 @@ import pytest
 from controllers.actuated import ActuatedController
 from controllers.base import Controller, _traci
 from scenarios.build_actuated_programs import build_actuated_programs
+from scenarios.config import sumo_executable_name
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +60,7 @@ def test_actuated_controller(tmp_path: Path, loaded: bool) -> None:
     output = tmp_path / "actuated.add.xml"
     build_actuated_programs(NETWORK, output)
     traci = _traci()
-    binary = Path(os.environ["SUMO_BIN"]) / "sumo"
+    binary = Path(os.environ["SUMO_BIN"]) / sumo_executable_name("sumo")
     command = [str(binary), "-n", str(NETWORK), "--no-step-log", "true"]
     if loaded:
         command.extend(["--additional-files", str(output)])

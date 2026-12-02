@@ -10,7 +10,7 @@ import pytest
 import yaml
 from dotenv import load_dotenv
 
-from scenarios.config import load_scenario, write_sumocfg
+from scenarios.config import load_scenario, write_sumocfg, sumo_executable_name
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,7 +50,7 @@ def test_load_and_run_scenario(scenario_path: Path, tmp_path: Path) -> None:
     output = tmp_path / "generated.sumocfg"
     assert write_sumocfg(scenario, "test_profile", output) == output
     load_dotenv(ROOT / ".env")
-    binary = Path(os.environ["SUMO_BIN"]) / "sumo"
+    binary = Path(os.environ["SUMO_BIN"]) / sumo_executable_name("sumo")
     result = subprocess.run(
         [str(binary), "-c", str(output)], capture_output=True, text=True, timeout=30
     )

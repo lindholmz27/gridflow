@@ -14,7 +14,7 @@ from typing import Any
 from dotenv import load_dotenv
 
 from controllers.base import Controller
-from scenarios.config import ScenarioConfig, load_scenario, write_sumocfg
+from scenarios.config import ScenarioConfig, load_scenario, write_sumocfg, sumo_executable_name
 
 
 def _traci() -> ModuleType:
@@ -62,7 +62,7 @@ def record_run(
         sumo_bin = os.environ.get("SUMO_BIN")
         if not sumo_bin:
             raise RuntimeError("SUMO_BIN not set. Set it in the environment or repo .env.")
-        sumo_binary = Path(sumo_bin) / "sumo"
+        sumo_binary = Path(sumo_bin) / sumo_executable_name("sumo")
 
     with TemporaryDirectory(prefix="gridflow-recorder-") as temporary:
         config = write_sumocfg(scenario, profile_name, Path(temporary) / "run.sumocfg")
